@@ -64,3 +64,30 @@ mod tests {
         );
     }
 }
+
+/// Contiguous window and the outer bounds of its contributing batches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowedSlice<'a, T> {
+    pub meta: BatchMeta,
+    pub values: &'a [T],
+}
+
+pub struct WindowedFamily<T>(PhantomData<T>);
+impl<T: 'static> FrameFamily for WindowedFamily<T> {
+    type Frame<'a> = WindowedSlice<'a, T>;
+}
+
+#[cfg(feature = "timeseries")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoaSlice<'a, T> {
+    pub meta: BatchMeta,
+    pub timestamps: &'a [u64],
+    pub values: &'a [T],
+}
+
+#[cfg(feature = "timeseries")]
+pub struct SoaFamily<T>(PhantomData<T>);
+#[cfg(feature = "timeseries")]
+impl<T: 'static> FrameFamily for SoaFamily<T> {
+    type Frame<'a> = SoaSlice<'a, T>;
+}

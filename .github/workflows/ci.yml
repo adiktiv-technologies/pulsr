@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [thumbv6m-none-eabi, aarch64-unknown-none]
+        target: [thumbv6m-none-eabi, riscv32imac-unknown-none-elf, armv7-unknown-linux-gnueabihf, aarch64-unknown-none, riscv64gc-unknown-none-elf]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -34,6 +34,7 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - run: cargo check --locked --lib --no-default-features --target ${{ matrix.target }}
       - run: cargo check --locked --lib --no-default-features --features simd --target ${{ matrix.target }}
+      - run: cargo check --locked --lib --no-default-features --features "timeseries simd" --target ${{ matrix.target }}
   msrv:
     runs-on: ubuntu-latest
     steps:

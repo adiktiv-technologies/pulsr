@@ -16,3 +16,8 @@ path = "src/lib.rs"
 default = []
 std = []
 simd = []
+timeseries = []
+
+[[example]]
+name = "soa_windowing"
+required-features = ["timeseries"]

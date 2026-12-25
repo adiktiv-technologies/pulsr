@@ -1,7 +1,9 @@
 use crate::{
-    geometry, power, AllocError, BackpressurePolicy, FrameFamily, LocalBipBuffer, PulseError,
-    SliceFamily, TrackedSliceFamily,
+    power, AllocError, BackpressurePolicy, FrameFamily, LocalBipBuffer, PulseError, SliceFamily,
+    TrackedSliceFamily, WindowInput, WindowStage,
 };
+#[cfg(feature = "timeseries")]
+use crate::{LocalSoaBipBuffer, SoaFamily};
 use core::marker::PhantomData;
 
 pub trait Stage<In: FrameFamily> {
@@ -64,6 +66,9 @@ impl<I: FrameFamily, S1: Stage<I>, S2: Stage<S1::Out>> Stage<I> for Chain<S1, S2
 
 trait Input: FrameFamily {
     fn len(frame: &Self::Frame<'_>) -> usize;
+    fn validate_columns(_: &Self::Frame<'_>) -> Result<(), PulseError> {
+        Ok(())
+    }
 }
 impl<T: 'static> Input for SliceFamily<T> {
     fn len(frame: &Self::Frame<'_>) -> usize {
@@ -76,7 +81,23 @@ impl<T: 'static> Input for TrackedSliceFamily<T> {
     }
 }
 
-/// First stage of both channels. Only ingress is constrained to whole batches.
+#[cfg(feature = "timeseries")]
+impl<T: 'static> Input for SoaFamily<T> {
+    fn len(frame: &Self::Frame<'_>) -> usize {
+        frame.values.len()
+    }
+    fn validate_columns(frame: &Self::Frame<'_>) -> Result<(), PulseError> {
+        if frame.timestamps.len() != frame.values.len() {
+            return Err(PulseError::InvalidBatchLength {
+                expected: frame.values.len(),
+                actual: frame.timestamps.len(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// First stage of all channels. Only ingress is constrained to whole batches.
 pub struct Validate(usize);
 impl<I: Input> Stage<I> for Validate {
     type Out = I;
@@ -97,6 +118,7 @@ impl<I: Input> Stage<I> for Validate {
                 actual,
             });
         }
+        I::validate_columns(&input)?;
         next(input)
     }
 }
@@ -106,6 +128,7 @@ pub struct Builder<In: FrameFamily, St: Stage<In> = Validate, Sk = ()> {
     sink: Sk,
     batch_size: usize,
     capacity: usize,
+    min_capacity: usize,
     _marker: PhantomData<In>,
 }
 pub fn channel<T: 'static>(batch_size: usize, capacity: usize) -> Builder<SliceFamily<T>> {
@@ -123,6 +146,7 @@ fn builder<I: Input>(batch_size: usize, capacity: usize) -> Builder<I> {
         sink: (),
         batch_size,
         capacity,
+        min_capacity: batch_size,
         _marker: PhantomData,
     }
 }
@@ -141,6 +165,7 @@ impl<I: FrameFamily, S: Stage<I>> Builder<I, S> {
             sink: (),
             batch_size: self.batch_size,
             capacity: self.capacity,
+            min_capacity: self.min_capacity,
             _marker: PhantomData,
         }
     }
@@ -150,14 +175,22 @@ impl<I: FrameFamily, S: Stage<I>> Builder<I, S> {
             sink,
             batch_size: self.batch_size,
             capacity: self.capacity,
+            min_capacity: self.min_capacity,
             _marker: PhantomData,
         }
     }
 }
 impl<I: FrameFamily, S: Stage<I>, K: Sink<S::Out>> Builder<I, S, K> {
     pub fn build(mut self) -> Result<Pipeline<I, S, K>, AllocError> {
-        geometry(self.batch_size, self.capacity)?;
+        power("batch_size", self.batch_size)?;
+        power("capacity", self.capacity)?;
         self.stage.allocate(self.batch_size)?;
+        if self.capacity < self.min_capacity {
+            return Err(AllocError::InvalidCapacity {
+                requested: self.capacity,
+                min_required: self.min_capacity,
+            });
+        }
         Ok(Pipeline {
             stage: self.stage,
             sink: self.sink,
@@ -181,6 +214,9 @@ impl<I: FrameFamily, S: Stage<I>, K: Sink<S::Out>> Pipeline<I, S, K> {
     }
     pub const fn capacity(&self) -> usize {
         self.capacity
+    }
+    pub fn stage_mut(&mut self) -> &mut S {
+        &mut self.stage
     }
     pub fn sink(&self) -> &K {
         &self.sink
@@ -217,3 +253,38 @@ macro_rules! buffer_helper {
 }
 buffer_helper!(SliceFamily);
 buffer_helper!(TrackedSliceFamily);
+
+#[cfg(feature = "timeseries")]
+pub fn channel_soa<T: 'static>(batch_size: usize, capacity: usize) -> Builder<SoaFamily<T>> {
+    builder(batch_size, capacity)
+}
+
+#[cfg(feature = "timeseries")]
+impl<T: Copy + 'static, S: Stage<SoaFamily<T>>, K> Builder<SoaFamily<T>, S, K> {
+    pub fn allocate_local_soa_buffer(
+        &self,
+        policy: BackpressurePolicy,
+    ) -> Result<LocalSoaBipBuffer<T>, AllocError> {
+        LocalSoaBipBuffer::allocate(self.batch_size, self.capacity, policy)
+    }
+}
+
+impl<I: FrameFamily, S: Stage<I>, K> Builder<I, S, K>
+where
+    S::Out: WindowInput,
+    WindowStage<<S::Out as WindowInput>::Sample>: Stage<S::Out>,
+{
+    pub fn window(self, size: usize, hop: usize) -> WindowBuilder<I, S, K> {
+        Builder {
+            stage: Chain(self.stage, WindowStage::new(size, hop)),
+            sink: self.sink,
+            batch_size: self.batch_size,
+            capacity: self.capacity,
+            min_capacity: self.min_capacity.max(size),
+            _marker: PhantomData,
+        }
+    }
+}
+
+pub type WindowBuilder<I, S, K> =
+    Builder<I, Chain<S, WindowStage<<<S as Stage<I>>::Out as WindowInput>::Sample>>, K>;

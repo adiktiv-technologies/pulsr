@@ -16,8 +16,10 @@ Les features futures seront déclarées à leur jalon. Les preuves du backlog so
 | REQ-BUF-01 | 1 | P0 | Livré | Pointeurs dans l’arène, repli, alignement et reprise | core::wrap_and_retry |
 | REQ-BUF-02 | 1 | P0 | Livré | Refus ZST, overflow, saturation et longueurs invalides | core::refusals, core::fifo_model, core::projection_limits |
 | REQ-ALLOC-01 | 1 | P0 | Livré | Zéro allocation après construction | zero_alloc::hot_path |
-| REQ-WIN-01 | 2 | P0 | Backlog | Fenêtres identiques avec ou sans repli, hop invalide rejeté | window::split_and_hop |
-| REQ-TS-01 | 2 | P0 | Backlog | Colonnes SoA de même longueur et lignage commun | timeseries::soa_lengths |
+| REQ-WIN-01 | 2 | P0 | Livré | Fenêtres identiques avec ou sans repli, hop invalide rejeté | window::geometry, window::split_and_hop, window::tracked_wrap, window::ambiguous_ids |
+| REQ-TS-01 | 2 | P0 | Livré | Colonnes SoA de même longueur et lignage commun | timeseries::soa_lengths, timeseries::lockstep, timeseries::exact_times |
+| REQ-WIN-02 | 2 | P0 | Livré | Bypass par trame, glissement cohérent sur erreur | window::bypass_and_error |
+| REQ-TS-02 | 2 | P0 | Livré | Projection 64/128/256, fenêtre suivie, aucun allocateur sur le chemin chaud testé | timeseries::projection, zero_alloc::soa_hot_path |
 | REQ-FFT-01 | 3 | P0 | Backlog | Impulsion donnant un spectre plat sans allocation | fft::impulse |
 | REQ-SIMD-01 | 3 | P1 | Backlog | Parité scalaire dans la tolérance publiée | simd::scalar_parity |
 | REQ-SPSC-01 | 4 | P0 | Backlog | Ordre FIFO et déconnexion entre threads | spsc::fifo_disconnect |

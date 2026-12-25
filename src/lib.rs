@@ -7,12 +7,23 @@ mod buffer;
 mod error;
 mod frame;
 mod pipeline;
+mod window;
+
+#[cfg(feature = "timeseries")]
+pub use buffer::LocalSoaBipBuffer;
+#[cfg(feature = "timeseries")]
+pub use frame::{SoaFamily, SoaSlice};
+pub use frame::{WindowedFamily, WindowedSlice};
+#[cfg(feature = "timeseries")]
+pub use pipeline::channel_soa;
+pub use window::{Bypassable, StageMode, WindowInput, WindowStage};
 
 pub use buffer::{BackpressurePolicy, LocalBipBuffer};
 pub use error::{AllocError, PulseError};
 pub use frame::{BatchMeta, FrameFamily, SliceFamily, TrackedSlice, TrackedSliceFamily};
 pub use pipeline::{
     channel, channel_tracked, Builder, Chain, FnSink, PassThrough, Pipeline, Sink, Stage, Validate,
+    WindowBuilder,
 };
 
 fn power(field: &'static str, value: usize) -> Result<(), AllocError> {

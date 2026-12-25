@@ -17,3 +17,11 @@ Le canal privé et l’adresse de contact attendent la configuration de l’orga
 Hors ligne avec outils et cibles installés, exécuter `CARGO_NET_OFFLINE=true ./scripts/check.sh`. Avec Gitleaks installé, `gitleaks dir .` inspecte le dossier local et `gitleaks git .` l’historique existant sans réseau.
 
 Avec accès réseau et outils installés, exécuter `cargo audit` et `cargo deny check advisories licenses sources` pour actualiser les bases et contrôler le graphe verrouillé. Un cache hors ligne ne garantit pas la fraîcheur des avis. Ces commandes complémentaires ne font pas partie du script. La CI distante nécessite GitHub et rustup. Les jobs ont un accès en lecture seule. Le SHA de checkout provient de la [référence officielle v4.2.2](https://api.github.com/repos/actions/checkout/git/ref/tags/v4.2.2). Vérifier de nouveau le commit source à chaque mise à jour.
+
+## Arènes du Jalon 2
+
+`LocalSoaBipBuffer` utilise deux extensions de layout vérifiées. Les valeurs, horodatages et métadonnées ne se chevauchent pas. La base de chaque colonne respecte son alignement naturel, relevé à 64 octets sous `simd`. Les tailles sont vérifiées avant accès aux extrémités. L’écriture de la colonne temporelle suit immédiatement l’admission des valeurs sous emprunt exclusif, sans opération faillible entre les deux. Voir `timeseries::soa_lengths` et `timeseries::lockstep`.
+
+`WindowStorage` maintient la tête à zéro et n’expose que le préfixe initialisé. Les déplacements de recouvrement utilisent une copie autorisant le chevauchement, après la fin du prêt. Le pas divise la fenêtre et représente un nombre entier de fiches. Voir `window::geometry`, `window::split_and_hop` et `window::bypass_and_error`.
+
+Borner N avant construction pour les entrées non fiables. Le contrôle de capacité final suit l’allocation et un petit H augmente le coût de copie. Les temps et identifiants fournis par l’appelant ne constituent aucune preuve d’intégrité. Une erreur aval ne garantit pas une livraison unique en cas de reprise.

@@ -66,3 +66,52 @@ fn hot_path() {
     assert_eq!(allocations, Some(0));
     assert_eq!(calls, 6144);
 }
+
+#[cfg(feature = "timeseries")]
+#[test]
+fn soa_hot_path() {
+    use pulsr::{channel_soa, Bypassable, StageMode, WindowedSlice};
+    let builder = channel_soa::<f32>(256, 1024).window(512, 256);
+    let mut b = builder
+        .allocate_local_soa_buffer(BackpressurePolicy::SkipOldest)
+        .unwrap();
+    let mut calls = 0;
+    let mut p = builder
+        .stage(Bypassable::new(PassThrough))
+        .sink(FnSink(|w: WindowedSlice<'_, f32>| {
+            assert_eq!(w.values.len(), 512);
+            std::hint::black_box(w);
+            calls += 1;
+            if calls % 4 == 3 {
+                Err(PulseError::Disconnected)
+            } else {
+                Ok(())
+            }
+        }))
+        .build()
+        .unwrap();
+    COUNT.set(Some(0));
+    for round in 0..2048 {
+        p.stage_mut().1.set_mode(if round % 2 == 0 {
+            StageMode::Active
+        } else {
+            StageMode::Bypass
+        });
+        for i in 0..5 {
+            b.push_soa_batch(&[i; 256], &[1.; 256]).unwrap();
+        }
+        assert_eq!(b.regions().1.unwrap().values.len(), 256);
+        assert_eq!(b.drain_into(&mut p), Err(PulseError::Disconnected));
+        assert_eq!(b.len(), 256);
+        assert_eq!(b.drain_into(&mut p), Ok(256));
+        p.stage_mut().0 .1.reset();
+        for i in 0..3 {
+            b.push_soa_batch(&[i; 256], &[1.; 256]).unwrap();
+        }
+        b.consume(768).unwrap();
+    }
+    let allocations = COUNT.replace(None);
+    assert_eq!(allocations, Some(0));
+    assert_eq!(calls, 8192);
+    assert_eq!(b.skipped_batches(), 2048);
+}

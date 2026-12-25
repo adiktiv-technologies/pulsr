@@ -11,6 +11,18 @@ pub enum BackpressurePolicy {
     SkipOldest,
 }
 
+#[cfg(feature = "timeseries")]
+use crate::{SoaFamily, SoaSlice};
+
+fn column<T>(count: usize) -> Result<Layout, core::alloc::LayoutError> {
+    let layout = Layout::array::<T>(count)?;
+    if cfg!(feature = "simd") {
+        layout.align_to(64)
+    } else {
+        Ok(layout)
+    }
+}
+
 /// One allocation: C elements followed by C/B metadata records.
 /// Only the circular interval [head, head + len) is initialized for reading.
 pub struct LocalBipBuffer<T: Copy> {
@@ -33,6 +45,15 @@ impl<T: Copy> LocalBipBuffer<T> {
         capacity: usize,
         policy: BackpressurePolicy,
     ) -> Result<Self, AllocError> {
+        Self::allocate_columns(batch_size, capacity, policy, false).map(|(buffer, _)| buffer)
+    }
+
+    fn allocate_columns(
+        batch_size: usize,
+        capacity: usize,
+        policy: BackpressurePolicy,
+        timed: bool,
+    ) -> Result<(Self, usize), AllocError> {
         geometry(batch_size, capacity)?;
         let invalid = AllocError::InvalidCapacity {
             requested: capacity,
@@ -41,27 +62,33 @@ impl<T: Copy> LocalBipBuffer<T> {
         if size_of::<T>() == 0 {
             return Err(invalid);
         }
-        let mut data = Layout::array::<T>(capacity).map_err(|_| invalid)?;
-        if cfg!(feature = "simd") {
-            data = data.align_to(64).map_err(|_| invalid)?;
-        }
+        let data = column::<T>(capacity).map_err(|_| invalid)?;
+        let (data, time_offset) = if timed {
+            data.extend(column::<u64>(capacity).map_err(|_| invalid)?)
+                .map_err(|_| invalid)?
+        } else {
+            (data, 0)
+        };
         let records = Layout::array::<BatchMeta>(capacity / batch_size).map_err(|_| invalid)?;
         let (layout, meta_offset) = data.extend(records).map_err(|_| invalid)?;
         // SAFETY: checked nonzero layout, owned exclusively until Drop.
         let base = NonNull::new(unsafe { alloc(layout) }).ok_or(AllocError::VmMappingFailed)?;
-        Ok(Self {
-            base,
-            layout,
-            meta_offset,
-            _owns: PhantomData,
-            batch_size,
-            capacity,
-            policy,
-            head: 0,
-            len: 0,
-            skipped: 0,
-            last: None,
-        })
+        Ok((
+            Self {
+                base,
+                layout,
+                meta_offset,
+                _owns: PhantomData,
+                batch_size,
+                capacity,
+                policy,
+                head: 0,
+                len: 0,
+                skipped: 0,
+                last: None,
+            },
+            time_offset,
+        ))
     }
     pub const fn batch_size(&self) -> usize {
         self.batch_size
@@ -110,7 +137,19 @@ impl<T: Copy> LocalBipBuffer<T> {
             self.advance(self.batch_size);
             self.skipped = self.skipped.saturating_add(1);
         }
-        let tail = (self.head + self.len) & (self.capacity - 1);
+        self.append(values, meta);
+        self.last = Some(meta);
+        Ok(meta)
+    }
+
+    fn tail(&self) -> usize {
+        (self.head + self.len) & (self.capacity - 1)
+    }
+
+    fn append(&mut self, values: &[T], meta: BatchMeta) {
+        assert_eq!(values.len(), self.batch_size);
+        assert!(self.len < self.capacity);
+        let tail = self.tail();
         // SAFETY: tail is a B-multiple <= C-B. Exclusive access rules out
         // aliasing with values. Its unique metadata slot is below C/B.
         unsafe {
@@ -122,8 +161,6 @@ impl<T: Copy> LocalBipBuffer<T> {
             self.records().add(tail / self.batch_size).write(meta);
         }
         self.len += self.batch_size;
-        self.last = Some(meta);
-        Ok(meta)
     }
     fn advance(&mut self, n: usize) {
         self.head = (self.head + n) & (self.capacity - 1);
@@ -146,11 +183,15 @@ impl<T: Copy> LocalBipBuffer<T> {
         if values.is_empty() {
             return None;
         }
-        let start = self.head / self.batch_size;
-        let end = start + values.len() / self.batch_size - 1;
-        // SAFETY: both indices correspond to initialized slots of region A.
-        let meta = unsafe { (*self.records().add(start)).merge(*self.records().add(end)) };
+        let meta = self.region_meta(self.head, values.len());
         Some(TrackedSlice { meta, values })
+    }
+
+    fn region_meta(&self, offset: usize, len: usize) -> BatchMeta {
+        let start = offset / self.batch_size;
+        let end = start + len / self.batch_size - 1;
+        // SAFETY: callers pass a nonempty initialized region from regions().
+        unsafe { (*self.records().add(start)).merge(*self.records().add(end)) }
     }
     /// Consume whole batches only. On error the buffer is unchanged.
     pub fn consume(&mut self, count: usize) -> Result<(), PulseError> {
@@ -201,5 +242,148 @@ impl<T: Copy> Drop for LocalBipBuffer<T> {
         // SAFETY: unique original allocation with identical layout. Copy values
         // and metadata need no drop, including overwritten and uninitialized slots.
         unsafe { dealloc(self.base.as_ptr(), self.layout) }
+    }
+}
+
+/// Linear use of the same aligned arena. The head always remains at zero.
+pub(crate) struct WindowStorage<T: Copy>(LocalBipBuffer<T>);
+impl<T: Copy> WindowStorage<T> {
+    pub fn new(grain: usize, size: usize) -> Result<Self, AllocError> {
+        LocalBipBuffer::allocate(grain, size, BackpressurePolicy::RejectNewest).map(Self)
+    }
+    pub fn reset(&mut self) {
+        self.0.len = 0;
+    }
+    pub const fn len(&self) -> usize {
+        self.0.len
+    }
+    pub fn append(&mut self, values: &[T], meta: BatchMeta) {
+        self.0.append(values, meta)
+    }
+    pub fn front(&self) -> Option<TrackedSlice<'_, T>> {
+        self.0.front()
+    }
+    pub fn slide(&mut self, hop: usize) {
+        let b = &mut self.0;
+        assert!(hop <= b.len && hop % b.batch_size == 0);
+        let keep = b.len - hop;
+        if keep != 0 {
+            // SAFETY: head is always zero. Both source ranges are within the
+            // initialized prefix, and copy permits overlapping destinations.
+            unsafe {
+                let values = b.base.as_ptr().cast::<T>();
+                values.add(hop).copy_to(values, keep);
+                let records = b.records();
+                records
+                    .add(hop / b.batch_size)
+                    .copy_to(records, keep / b.batch_size);
+            }
+        }
+        b.len = keep;
+    }
+}
+
+/// One allocation and one FIFO cursor for both sample columns.
+#[cfg(feature = "timeseries")]
+pub struct LocalSoaBipBuffer<T: Copy> {
+    data: LocalBipBuffer<T>,
+    time_offset: usize,
+}
+
+#[cfg(feature = "timeseries")]
+impl<T: Copy> LocalSoaBipBuffer<T> {
+    pub fn allocate(
+        batch_size: usize,
+        capacity: usize,
+        policy: BackpressurePolicy,
+    ) -> Result<Self, AllocError> {
+        let (data, time_offset) =
+            LocalBipBuffer::allocate_columns(batch_size, capacity, policy, true)?;
+        Ok(Self { data, time_offset })
+    }
+    pub const fn batch_size(&self) -> usize {
+        self.data.batch_size()
+    }
+    pub const fn capacity(&self) -> usize {
+        self.data.capacity()
+    }
+    pub const fn len(&self) -> usize {
+        self.data.len()
+    }
+    pub const fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+    pub const fn skipped_batches(&self) -> usize {
+        self.data.skipped_batches()
+    }
+    pub fn values_ptr(&self) -> *const T {
+        self.data.as_ptr()
+    }
+    pub fn timestamps_ptr(&self) -> *const u64 {
+        // SAFETY: allocate_columns(true) placed C aligned timestamps at this offset.
+        unsafe { self.data.base.as_ptr().add(self.time_offset).cast() }
+    }
+    pub fn push_soa_batch(
+        &mut self,
+        timestamps: &[u64],
+        values: &[T],
+    ) -> Result<BatchMeta, PulseError> {
+        let expected = self.batch_size();
+        for actual in [values.len(), timestamps.len()] {
+            if actual != expected {
+                return Err(PulseError::InvalidBatchLength { expected, actual });
+            }
+        }
+        // Dropping the oldest batch leaves the physical tail unchanged.
+        let tail = self.data.tail();
+        let meta = self
+            .data
+            .push_batch(values, timestamps[0], timestamps[expected - 1])?;
+        // SAFETY: exclusive access, validated B timestamps, tail <= C-B. No
+        // fallible operation or observation between the two column writes.
+        unsafe {
+            self.timestamps_ptr()
+                .cast_mut()
+                .add(tail)
+                .copy_from_nonoverlapping(timestamps.as_ptr(), expected)
+        }
+        Ok(meta)
+    }
+    fn region<'a>(&'a self, offset: usize, values: &'a [T]) -> Option<SoaSlice<'a, T>> {
+        if values.is_empty() {
+            return None;
+        }
+        let meta = self.data.region_meta(offset, values.len());
+        // SAFETY: each successful push initializes matching ranges in both
+        // columns. The same cursor and lifetime bound both borrowed slices.
+        let timestamps =
+            unsafe { slice::from_raw_parts(self.timestamps_ptr().add(offset), values.len()) };
+        Some(SoaSlice {
+            values,
+            timestamps,
+            meta,
+        })
+    }
+    pub fn front(&self) -> Option<SoaSlice<'_, T>> {
+        self.region(self.data.head, self.data.regions().0)
+    }
+    pub fn regions(&self) -> (Option<SoaSlice<'_, T>>, Option<SoaSlice<'_, T>>) {
+        let (a, b) = self.data.regions();
+        (self.region(self.data.head, a), self.region(0, b))
+    }
+    pub fn consume(&mut self, count: usize) -> Result<(), PulseError> {
+        self.data.consume(count)
+    }
+    pub fn drain_into<Sk: Sink<SoaFamily<T>>>(&mut self, sink: &mut Sk) -> Result<usize, PulseError>
+    where
+        T: 'static,
+    {
+        let total = self.len();
+        while let Some(frame) = self.front() {
+            let count = frame.values.len();
+            sink.send(frame)?;
+            self.data.advance(count);
+        }
+        Ok(total)
     }
 }

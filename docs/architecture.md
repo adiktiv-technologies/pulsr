@@ -20,4 +20,16 @@ Le drainage renvoie le nombre d’éléments livrés en cas de succès. Chaque r
 
 ## Portabilité
 
-Indices, longueurs et pertes utilisent `usize`. Les données 64 bits restent dans `BatchMeta`, sans atomiques. Les limites de `Layout` et le rejet des types de taille nulle bornent C à `isize::MAX` au plus, donc la somme de deux indices bornés par C tient dans `usize`. Desktop x86_64 et ARM64, mobile ARMv7 et ARM64, IoT Thumb et RISC-V 32/64 partagent le noyau. Un contrôle croisé de bibliothèque vérifie la compilation. L’édition de liens, le budget mémoire et les mesures temporelles sur matériel appartiennent à l’intégrateur.
+Indices, longueurs et pertes utilisent `usize`. Les données 64 bits résident dans `BatchMeta` et la colonne temporelle optionnelle, sans atomiques. Les limites de `Layout` et le rejet des types de taille nulle bornent C à `isize::MAX` au plus, donc la somme de deux indices bornés par C tient dans `usize`. Desktop x86_64 et ARM64, mobile ARMv7 et ARM64, IoT Thumb et RISC-V 32/64 partagent le noyau. Un contrôle croisé de bibliothèque vérifie la compilation. L’édition de liens, le budget mémoire et les mesures temporelles sur matériel appartiennent à l’intégrateur.
+
+## Fenêtrage et colonnes temporelles
+
+`WindowInput::Sample` identifie le type à partir de la sortie précédente. Chaque appel à `.window(N, H)` relève le minimum de capacité du builder. Après contrôle des puissances de B et C, les étapes valident et allouent leur mémoire avant le contrôle final C ≥ max(B, N). L’ajout manuel par `.stage(WindowStage::new(...))` ne renseigne pas ce minimum. Préférer `.window` pour la validation de capacité.
+
+Le tampon SoA contient les valeurs, puis les horodatages, puis les fiches de lots. Chaque colonne de mesures commence sur sa propre frontière d’alignement. Une seule paire tête/longueur gouverne les trois zones. Une admission vérifie les deux longueurs avant de modifier la file. `SkipOldest` laisse la position physique d’écriture inchangée.
+
+Le tampon de fenêtre conserve N valeurs et N/G métadonnées où G = min(B, H). G divise B, N et H. Chaque ajout de G valeurs complète un nombre entier de fiches. Après émission, la copie chevauchante des N − H valeurs et des fiches correspondantes replace le premier échantillon à la base alignée. Le coût par glissement croît avec le recouvrement. `reset` oublie le préfixe sans libérer la mémoire.
+
+Lorsque les bornes d’identifiants décrivent exactement les lots reçus, le bloc à l’offset i appartient au lot initial + ⌊i/B⌋. Sinon les bornes reçues sont conservées. Sans colonne temporelle, les heures restent celles des trames contributrices. Avec SoA, les horodatages proviennent exactement des échantillons extrêmes, sans interpolation.
+
+`Bypassable` choisit son mode une fois par appel et fige son état en bypass. Une région multi-lots constitue un appel. Une erreur du consommateur arrête la trame après glissement de la fenêtre présentée. La file conserve la région entière. Réinjecter cette région peut donc répéter des échantillons ou des effets aval. Pour repartir à une frontière connue, réinitialiser l’étape via `stage_mut()` puis dédupliquer les sorties si nécessaire. Après une perte amont, appeler également `reset()` si les fenêtres ne doivent pas franchir la discontinuité.

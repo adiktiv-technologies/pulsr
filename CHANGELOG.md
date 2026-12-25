@@ -6,6 +6,14 @@ Les versions suivent SemVer.
 
 ### Ajouts
 
+- Fenêtres glissantes alignées, lignage par sous-bloc et commutation par trame.
+- Feature `timeseries` sans dépendance, tampon SoA et horodatage exact des fenêtres.
+- Exemple de projection SoA et contrôles de non-allocation, de portabilité et de reprise.
+
+## 0.1.0
+
+### Ajouts
+
 - Noyau synchrone pulsr en Rust 2021 no_std + alloc, canaux simples et suivis.
 - Chaînage de traitements emprunteurs et exemple de projection dynamique.
 - Tampon local bipartite, deux politiques de saturation et alignement optionnel à 64 octets.
