@@ -129,6 +129,7 @@ pub struct Builder<In: FrameFamily, St: Stage<In> = Validate, Sk = ()> {
     batch_size: usize,
     capacity: usize,
     min_capacity: usize,
+    frame_size: usize,
     _marker: PhantomData<In>,
 }
 pub fn channel<T: 'static>(batch_size: usize, capacity: usize) -> Builder<SliceFamily<T>> {
@@ -147,6 +148,7 @@ fn builder<I: Input>(batch_size: usize, capacity: usize) -> Builder<I> {
         batch_size,
         capacity,
         min_capacity: batch_size,
+        frame_size: batch_size,
         _marker: PhantomData,
     }
 }
@@ -166,6 +168,7 @@ impl<I: FrameFamily, S: Stage<I>> Builder<I, S> {
             batch_size: self.batch_size,
             capacity: self.capacity,
             min_capacity: self.min_capacity,
+            frame_size: self.frame_size,
             _marker: PhantomData,
         }
     }
@@ -176,6 +179,7 @@ impl<I: FrameFamily, S: Stage<I>> Builder<I, S> {
             batch_size: self.batch_size,
             capacity: self.capacity,
             min_capacity: self.min_capacity,
+            frame_size: self.frame_size,
             _marker: PhantomData,
         }
     }
@@ -214,6 +218,9 @@ impl<I: FrameFamily, S: Stage<I>, K: Sink<S::Out>> Pipeline<I, S, K> {
     }
     pub const fn capacity(&self) -> usize {
         self.capacity
+    }
+    pub fn stage(&self) -> &S {
+        &self.stage
     }
     pub fn stage_mut(&mut self) -> &mut S {
         &mut self.stage
@@ -281,6 +288,7 @@ where
             batch_size: self.batch_size,
             capacity: self.capacity,
             min_capacity: self.min_capacity.max(size),
+            frame_size: size,
             _marker: PhantomData,
         }
     }
@@ -288,3 +296,39 @@ where
 
 pub type WindowBuilder<I, S, K> =
     Builder<I, Chain<S, WindowStage<<<S as Stage<I>>::Out as WindowInput>::Sample>>, K>;
+
+#[cfg(feature = "fft")]
+use crate::{RealFftStage, ReductionMode, SpectralReductionStage, WindowFn};
+
+#[cfg(feature = "fft")]
+impl<I: FrameFamily, S: Stage<I>, K> Builder<I, S, K> {
+    fn append<N: Stage<S::Out>>(self, next: N, frame_size: usize) -> Builder<I, Chain<S, N>, K> {
+        Builder {
+            stage: Chain(self.stage, next),
+            sink: self.sink,
+            batch_size: self.batch_size,
+            capacity: self.capacity,
+            min_capacity: self.min_capacity,
+            frame_size,
+            _marker: PhantomData,
+        }
+    }
+    pub fn fft_real(self, window_fn: WindowFn) -> Builder<I, Chain<S, RealFftStage>, K>
+    where
+        RealFftStage: Stage<S::Out>,
+    {
+        let size = self.frame_size;
+        self.append(RealFftStage::new(size, window_fn), size)
+    }
+    pub fn reduce_spectrum(
+        self,
+        target_dim: usize,
+        mode: ReductionMode,
+    ) -> Builder<I, Chain<S, SpectralReductionStage>, K>
+    where
+        SpectralReductionStage: Stage<S::Out>,
+    {
+        let next = SpectralReductionStage::new(self.frame_size, target_dim, mode);
+        self.append(next, target_dim)
+    }
+}

@@ -2,7 +2,7 @@
 
 1. Bootstrap et Canal 0, géométrie et prêt local.
 2. `WindowStage`, `SoaSlice`, `SoaFamily`, `channel_soa` et feature `timeseries`. Conserver l’état entre régions.
-3. `fft` et calculs `simd` avec référence scalaire. Seul l’alignement existe aujourd’hui.
+3. `fft` et calculs `simd` avec référence scalaire. Dernier état local et réduction dimensionnelle dynamique.
 4. `spsc` et `vm-ring` avec contrôles de granularité OS.
 
 Les features futures seront déclarées à leur jalon. Les preuves du backlog sont des tests à écrire.
@@ -20,8 +20,11 @@ Les features futures seront déclarées à leur jalon. Les preuves du backlog so
 | REQ-TS-01 | 2 | P0 | Livré | Colonnes SoA de même longueur et lignage commun | timeseries::soa_lengths, timeseries::lockstep, timeseries::exact_times |
 | REQ-WIN-02 | 2 | P0 | Livré | Bypass par trame, glissement cohérent sur erreur | window::bypass_and_error |
 | REQ-TS-02 | 2 | P0 | Livré | Projection 64/128/256, fenêtre suivie, aucun allocateur sur le chemin chaud testé | timeseries::projection, zero_alloc::soa_hot_path |
-| REQ-FFT-01 | 3 | P0 | Backlog | Impulsion donnant un spectre plat sans allocation | fft::impulse |
-| REQ-SIMD-01 | 3 | P1 | Backlog | Parité scalaire dans la tolérance publiée | simd::scalar_parity |
+| REQ-FFT-01 | 3 | P0 | Livré | Impulsion, DC, cosinus, fuite hors bin et recouvrement | fft::analytic, fft::overlap_wrap |
+| REQ-FFT-02 | 3 | P0 | Livré | Réduction 1 à K bandes, refus, bypass et suivi | fft::bands, fft::errors_and_bypass, fft::tracked |
+| REQ-STATE-01 | 3 | P0 | Livré | Dernier état, lecture répétée, refus sans mutation | latest_sink::cadence, latest_sink::invalid_storage |
+| REQ-ALLOC-03 | 3 | P0 | Livré | Six adresses stables sur 10⁶ fenêtres et zéro allocation mesurée | fft::million_windows, zero_alloc::spectral_hot_path |
+| REQ-SIMD-01 | 3 | P1 | Livré | Parité scalaire dans la tolérance publiée | simd::scalar_parity, simd::aligned |
 | REQ-SPSC-01 | 4 | P0 | Backlog | Ordre FIFO et déconnexion entre threads | spsc::fifo_disconnect |
 | REQ-VM-01 | 4 | P1 | Backlog | Refus sous la taille de page et continuité au repli | vm_ring::page_wrap |
 

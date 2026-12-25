@@ -14,7 +14,7 @@ pub enum BackpressurePolicy {
 #[cfg(feature = "timeseries")]
 use crate::{SoaFamily, SoaSlice};
 
-fn column<T>(count: usize) -> Result<Layout, core::alloc::LayoutError> {
+pub(crate) fn column<T>(count: usize) -> Result<Layout, core::alloc::LayoutError> {
     let layout = Layout::array::<T>(count)?;
     if cfg!(feature = "simd") {
         layout.align_to(64)

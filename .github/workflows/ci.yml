@@ -21,6 +21,11 @@ jobs:
           persist-credentials: false
       - run: rustup component add rustfmt clippy
       - run: ./scripts/check.sh
+      - name: Check the x86_64 compile-time AVX2 path without std
+        if: runner.arch == 'X64'
+        env:
+          RUSTFLAGS: "-C target-feature=+avx2"
+        run: cargo check --locked --lib --no-default-features --features simd
   portability-no-std:
     runs-on: ubuntu-latest
     strategy:
@@ -42,6 +47,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.81.0 --profile minimal --no-self-update
+      - run: cargo +1.81.0 check --locked --no-default-features --features "timeseries simd"
       - run: cargo +1.81.0 test --locked --all-features
   check-and-test:
     if: always()

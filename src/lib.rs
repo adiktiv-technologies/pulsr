@@ -3,6 +3,11 @@
 #![doc = include_str!("../README.md")]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+mod aligned;
+mod sink;
+pub use sink::LatestStateSink;
 mod buffer;
 mod error;
 mod frame;
@@ -45,3 +50,18 @@ fn geometry(batch_size: usize, capacity: usize) -> Result<(), AllocError> {
     }
     Ok(())
 }
+
+#[cfg(feature = "fft")]
+mod fft;
+#[cfg(feature = "fft")]
+mod reduction;
+#[doc(hidden)]
+pub mod simd;
+#[cfg(feature = "fft")]
+pub use fft::{RealFftStage, WindowFn};
+#[cfg(feature = "fft")]
+pub use frame::{SpectrumFamily, WindowedSpectrum};
+#[cfg(feature = "fft")]
+pub use realfft::num_complex::Complex;
+#[cfg(feature = "fft")]
+pub use reduction::{ReductionMode, SpectralReductionStage};

@@ -91,3 +91,17 @@ pub struct SoaFamily<T>(PhantomData<T>);
 impl<T: 'static> FrameFamily for SoaFamily<T> {
     type Frame<'a> = SoaSlice<'a, T>;
 }
+
+#[cfg(feature = "fft")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowedSpectrum<'a, T> {
+    pub meta: BatchMeta,
+    pub bins: &'a [crate::Complex<T>],
+}
+
+#[cfg(feature = "fft")]
+pub struct SpectrumFamily<T>(PhantomData<T>);
+#[cfg(feature = "fft")]
+impl<T: 'static> FrameFamily for SpectrumFamily<T> {
+    type Frame<'a> = WindowedSpectrum<'a, T>;
+}

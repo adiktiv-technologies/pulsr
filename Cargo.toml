@@ -17,7 +17,22 @@ default = []
 std = []
 simd = []
 timeseries = []
+fft = ["std", "dep:realfft", "dep:dasp_window"]
 
 [[example]]
 name = "soa_windowing"
 required-features = ["timeseries"]
+
+[[example]]
+name = "spectral_conditioning"
+required-features = ["timeseries", "fft"]
+
+[dependencies]
+realfft = { version = "3.5", optional = true }
+dasp_window = { version = "0.11", default-features = false, features = ["std", "hanning"], optional = true }
+
+[profile.dev.package.rustfft]
+opt-level = 2
+
+[profile.dev.package.realfft]
+opt-level = 2

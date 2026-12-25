@@ -1,0 +1,173 @@
+use crate::{
+    aligned::Aligned, power, simd, AllocError, Complex, PulseError, SliceFamily, SpectrumFamily,
+    Stage, StageMode, TrackedSlice, TrackedSliceFamily, WindowedFamily, WindowedSlice,
+    WindowedSpectrum,
+};
+use alloc::{sync::Arc, vec::Vec};
+use dasp_window::{Hanning, Window};
+use realfft::{RealFftPlanner, RealToComplex};
+
+/// Periodic FFT windows evaluated at phase i/N.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowFn {
+    Rectangular,
+    Hann,
+    Hamming,
+}
+impl WindowFn {
+    fn weight(self, i: usize, n: usize) -> f32 {
+        let phase = i as f64 / n as f64;
+        match self {
+            Self::Rectangular => 1.,
+            Self::Hann => Hanning::window(phase) as f32,
+            Self::Hamming => (0.08 + 0.92 * Hanning::window(phase)) as f32,
+        }
+    }
+}
+
+pub(crate) fn validate_size(n: usize) -> Result<(), AllocError> {
+    power("fft_size", n)?;
+    if n < 2 {
+        return Err(AllocError::InvalidCapacity {
+            requested: n,
+            min_required: 2,
+        });
+    }
+    Ok(())
+}
+
+struct Plan {
+    fft: Arc<dyn RealToComplex<f32>>,
+    weights: Aligned<f32>,
+    work: Aligned<f32>,
+    scratch: Vec<Complex<f32>>,
+    spectrum: Vec<Complex<f32>>,
+}
+
+/// Unnormalized real-to-complex transform. Bypass suppresses emission.
+pub struct RealFftStage {
+    size: usize,
+    window: WindowFn,
+    mode: StageMode,
+    plan: Option<Plan>,
+}
+impl RealFftStage {
+    pub fn new(fft_size: usize, window_fn: WindowFn) -> Self {
+        Self {
+            size: fft_size,
+            window: window_fn,
+            mode: StageMode::Active,
+            plan: None,
+        }
+    }
+    pub const fn fft_size(&self) -> usize {
+        self.size
+    }
+    pub const fn spectrum_len(&self) -> usize {
+        self.size / 2 + 1
+    }
+    pub const fn window_fn(&self) -> WindowFn {
+        self.window
+    }
+    pub const fn mode(&self) -> StageMode {
+        self.mode
+    }
+    pub fn set_mode(&mut self, mode: StageMode) {
+        self.mode = mode
+    }
+    pub fn weights_ptr(&self) -> *const f32 {
+        self.plan
+            .as_ref()
+            .map_or(core::ptr::null(), |p| p.weights.as_ptr())
+    }
+    pub fn work_ptr(&self) -> *const f32 {
+        self.plan
+            .as_ref()
+            .map_or(core::ptr::null(), |p| p.work.as_ptr())
+    }
+    pub fn scratch_ptr(&self) -> *const Complex<f32> {
+        self.plan
+            .as_ref()
+            .map_or(core::ptr::null(), |p| p.scratch.as_ptr())
+    }
+    pub fn spectrum_ptr(&self) -> *const Complex<f32> {
+        self.plan
+            .as_ref()
+            .map_or(core::ptr::null(), |p| p.spectrum.as_ptr())
+    }
+
+    pub fn allocate(&mut self, _batch_size: usize) -> Result<(), AllocError> {
+        validate_size(self.size)?;
+        let weights = Aligned::from_fn(self.size, |i| self.window.weight(i, self.size))?;
+        let work = Aligned::from_fn(self.size, |_| 0.)?;
+        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(self.size);
+        self.plan = Some(Plan {
+            scratch: fft.make_scratch_vec(),
+            spectrum: fft.make_output_vec(),
+            fft,
+            weights,
+            work,
+        });
+        Ok(())
+    }
+    fn transform(&mut self, values: &[f32]) -> Result<Option<&[Complex<f32>]>, PulseError> {
+        if self.mode == StageMode::Bypass {
+            return Ok(None);
+        }
+        if values.len() != self.size {
+            return Err(PulseError::DspLengthMismatch);
+        }
+        let p = self.plan.as_mut().ok_or(PulseError::DspLengthMismatch)?;
+        let work = p.work.values_mut();
+        simd::apply_window_f32(values, p.weights.values(), work);
+        p.fft
+            .process_with_scratch(work, &mut p.spectrum, &mut p.scratch)
+            .map_err(|_| PulseError::DspLengthMismatch)?;
+        Ok(Some(&p.spectrum))
+    }
+}
+
+impl Stage<SliceFamily<f32>> for RealFftStage {
+    type Out = SliceFamily<Complex<f32>>;
+    fn allocate(&mut self, b: usize) -> Result<(), AllocError> {
+        Self::allocate(self, b)
+    }
+    fn process<'a, F>(&mut self, input: &'a [f32], next: &mut F) -> Result<(), PulseError>
+    where
+        F: for<'b> FnMut(&'b [Complex<f32>]) -> Result<(), PulseError>,
+    {
+        if let Some(bins) = self.transform(input)? {
+            next(bins)?
+        }
+        Ok(())
+    }
+}
+
+macro_rules! tracked_fft {
+    ($family:ident,$frame:ident) => {
+        impl Stage<$family<f32>> for RealFftStage {
+            type Out = SpectrumFamily<f32>;
+            fn allocate(&mut self, b: usize) -> Result<(), AllocError> {
+                Self::allocate(self, b)
+            }
+            fn process<'a, F>(
+                &mut self,
+                input: $frame<'a, f32>,
+                next: &mut F,
+            ) -> Result<(), PulseError>
+            where
+                F: for<'b> FnMut(WindowedSpectrum<'b, f32>) -> Result<(), PulseError>,
+            {
+                if let Some(bins) = self.transform(input.values)? {
+                    next(WindowedSpectrum {
+                        meta: input.meta,
+                        bins,
+                    })?
+                }
+                Ok(())
+            }
+        }
+    };
+}
+tracked_fft!(WindowedFamily, WindowedSlice);
+tracked_fft!(TrackedSliceFamily, TrackedSlice);

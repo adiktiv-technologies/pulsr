@@ -20,7 +20,7 @@ Le drainage renvoie le nombre d’éléments livrés en cas de succès. Chaque r
 
 ## Portabilité
 
-Indices, longueurs et pertes utilisent `usize`. Les données 64 bits résident dans `BatchMeta` et la colonne temporelle optionnelle, sans atomiques. Les limites de `Layout` et le rejet des types de taille nulle bornent C à `isize::MAX` au plus, donc la somme de deux indices bornés par C tient dans `usize`. Desktop x86_64 et ARM64, mobile ARMv7 et ARM64, IoT Thumb et RISC-V 32/64 partagent le noyau. Un contrôle croisé de bibliothèque vérifie la compilation. L’édition de liens, le budget mémoire et les mesures temporelles sur matériel appartiennent à l’intégrateur.
+Indices, longueurs et pertes utilisent `usize`. Les données 64 bits résident dans `BatchMeta`, la colonne temporelle optionnelle et le compteur local de publications, sans atomiques. Les limites de `Layout` et le rejet des types de taille nulle bornent C à `isize::MAX` au plus, donc la somme de deux indices bornés par C tient dans `usize`. Desktop x86_64 et ARM64, mobile ARMv7 et ARM64, IoT Thumb et RISC-V 32/64 partagent le noyau. Un contrôle croisé de bibliothèque vérifie la compilation. L’édition de liens, le budget mémoire et les mesures temporelles sur matériel appartiennent à l’intégrateur.
 
 ## Fenêtrage et colonnes temporelles
 
@@ -33,3 +33,15 @@ Le tampon de fenêtre conserve N valeurs et N/G métadonnées où G = min(B, H).
 Lorsque les bornes d’identifiants décrivent exactement les lots reçus, le bloc à l’offset i appartient au lot initial + ⌊i/B⌋. Sinon les bornes reçues sont conservées. Sans colonne temporelle, les heures restent celles des trames contributrices. Avec SoA, les horodatages proviennent exactement des échantillons extrêmes, sans interpolation.
 
 `Bypassable` choisit son mode une fois par appel et fige son état en bypass. Une région multi-lots constitue un appel. Une erreur du consommateur arrête la trame après glissement de la fenêtre présentée. La file conserve la région entière. Réinjecter cette région peut donc répéter des échantillons ou des effets aval. Pour repartir à une frontière connue, réinitialiser l’étape via `stage_mut()` puis dédupliquer les sorties si nécessaire. Après une perte amont, appeler également `reset()` si les fenêtres ne doivent pas franchir la discontinuité.
+
+## Chaîne spectrale
+
+La taille logique du builder part de B. `.window(N, H)` la remplace par N. `.fft_real` conserve cette référence pour la réduction même si la trame contient K = N/2 + 1 complexes. `.reduce_spectrum(D, mode)` la remplace par D. Un étage personnalisé ajouté par `.stage` ne signale pas de changement de taille. Sans fenêtrage, présenter exactement B échantillons par FFT.
+
+La feature `fft` nécessite std. Le plan réel, le scratch et le spectre sont construits une fois. La pondération lit la fenêtre immuable et écrit dans un tableau distinct que le moteur FFT peut écraser. Les fenêtres périodiques de phase i/N ont pour coefficients 1, 0,5 − 0,5 cos(2πi/N) ou 0,54 − 0,46 cos(2πi/N). La FFT directe ne normalise pas le résultat. Le mode Bypass de la FFT supprime le calcul et l’émission pour la fenêtre courante. Le fenêtrage amont continue.
+
+Les bins DC et Nyquist participent à la réduction. La bande b couvre [⌊bK/D⌋, ⌊(b+1)K/D⌋[. Le produit intermédiaire est élargi à u128 avant division. Pour 1 ≤ D ≤ K, toutes les bandes sont non vides et chaque bin apparaît une fois. Le calcul vectorise les normes carrées, puis additionne les valeurs en ordre croissant. PowerSum donne la somme, PowerMean la moyenne et RmsMagnitude la racine de la moyenne. Aucun doublement des bins intérieurs ni correction de gain n’est appliqué.
+
+Les entrées suivies conservent les mêmes métadonnées du spectre à la tranche réduite. Le canal brut fournit des tranches sans métadonnées. Dans ce cas, `LatestStateSink` utilise le nombre de publications précédentes comme identifiant. Les écritures coûtent O(D), la lecture O(1). Le compteur u64 sature et reste inchangé lors de `clear`. Aucun partage inter-thread.
+
+Avec `simd`, NEON traite quatre éléments sur AArch64 compatible. Sur x86_64, SSE2 traite quatre éléments et AVX2 huit si activé à la compilation ou détecté avec std. La fin des tranches et les autres cibles utilisent les boucles scalaires. La tolérance absolue de parité testée est 1e-5 sur les jeux de données de `tests/simd.rs`. Le moteur rustfft choisit indépendamment ses propres optimisations.

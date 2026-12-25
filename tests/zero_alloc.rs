@@ -115,3 +115,59 @@ fn soa_hot_path() {
     assert_eq!(calls, 8192);
     assert_eq!(b.skipped_batches(), 2048);
 }
+
+#[cfg(all(feature = "timeseries", feature = "fft"))]
+#[test]
+fn spectral_hot_path() {
+    use pulsr::{channel_soa, LatestStateSink, ReductionMode, StageMode, TrackedSlice, WindowFn};
+    let builder = channel_soa::<f32>(256, 1024)
+        .window(512, 256)
+        .fft_real(WindowFn::Hann)
+        .reduce_spectrum(128, ReductionMode::PowerMean);
+    let mut b = builder
+        .allocate_local_soa_buffer(BackpressurePolicy::SkipOldest)
+        .unwrap();
+    let mut pipe = builder
+        .sink(LatestStateSink::allocate(128).unwrap())
+        .build()
+        .unwrap();
+    let mut refused = channel_soa::<f32>(256, 1024)
+        .window(512, 256)
+        .fft_real(WindowFn::Hann)
+        .reduce_spectrum(128, ReductionMode::PowerMean)
+        .sink(FnSink(|_: TrackedSlice<'_, f32>| {
+            Err(PulseError::Disconnected)
+        }))
+        .build()
+        .unwrap();
+    COUNT.set(Some(0));
+    for i in 0..2048 {
+        let bypass = i % 2 == 1;
+        pipe.stage_mut().0 .1.set_mode(if bypass {
+            StageMode::Bypass
+        } else {
+            StageMode::Active
+        });
+        let prior = pipe.sink().updates();
+        for t in 0..5 {
+            b.push_soa_batch(&[t; 256], &[1.; 256]).unwrap();
+        }
+        assert_eq!(b.regions().1.unwrap().values.len(), 256);
+        assert_eq!(b.drain_into(&mut refused), Err(PulseError::Disconnected));
+        assert_eq!(b.len(), 1024);
+        assert_eq!(b.drain_into(&mut pipe), Ok(1024));
+        assert_eq!(pipe.sink().updates(), prior + if bypass { 0 } else { 3 });
+        let state = pipe.sink().latest().unwrap();
+        assert_eq!(state.values.len(), 128);
+        assert_eq!((state.meta.t_start, state.meta.t_end), (3, 4));
+        std::hint::black_box(state);
+        pipe.stage_mut().0 .0 .1.reset();
+        refused.stage_mut().0 .0 .1.reset();
+        for t in 0..3 {
+            b.push_soa_batch(&[t; 256], &[1.; 256]).unwrap();
+        }
+        b.consume(768).unwrap();
+    }
+    assert_eq!(COUNT.replace(None), Some(0));
+    assert_eq!(pipe.sink().updates(), 3072);
+}

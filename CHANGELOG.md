@@ -4,6 +4,12 @@ Les versions suivent SemVer.
 
 ## Unreleased
 
+### Jalon 3
+
+- Dernier état préalloué dans le noyau, avec compteur de publications et lecture empruntée.
+- Feature `fft` avec std, FFT réelle périodique, spectre suivi et trois réductions dynamiques.
+- Noyaux NEON, SSE2 et AVX2, tests de parité et endurance sur un million de fenêtres.
+
 ### Ajouts
 
 - Fenêtres glissantes alignées, lignage par sous-bloc et commutation par trame.

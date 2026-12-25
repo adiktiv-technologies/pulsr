@@ -13,7 +13,7 @@ check_tree() {
     printf '%s\n' "$tree"
 }
 check_tree --no-default-features --edges normal
-check_tree --all-features
+check_tree --no-default-features --features "timeseries simd"
 cargo check --locked --lib --no-default-features
 cargo check --locked --lib --no-default-features --features simd
 found=false
@@ -38,9 +38,12 @@ cargo test --locked --no-default-features
 cargo test --locked --features timeseries
 cargo test --locked --features simd
 cargo test --locked --features "timeseries simd"
+cargo test --locked --features fft
 cargo test --locked --all-features
 cargo test --locked --doc
 cargo run --locked --example dynamic_projection
 cargo run --locked --example soa_windowing --features timeseries
+cargo run --locked --example spectral_conditioning --features "timeseries fft"
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
 cargo build --locked --release --no-default-features
+cargo build --locked --release --all-features
