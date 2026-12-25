@@ -1,10 +1,14 @@
 [package]
 name = "pulsr"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.81"
 license = "Apache-2.0"
-description = "∿ Synchronous high-frequency time-series transport and zero-alloc spectral conditioning in no_std Rust (Desktop, Mobile, IoT)."
+description = "Synchronous time-series transport with allocation-free batch processing, sliding windows, and optional real FFTs."
+readme = "README.md"
+documentation = "https://docs.rs/pulsr"
+keywords = ["no-std", "dsp", "fft", "time-series", "spsc"]
+categories = ["no-std", "embedded", "concurrency", "algorithms", "data-structures"]
 repository = "https://github.com/adiktiv-technologies/pulsr"
 autobins = false
 include = ["src/**", "examples/**", "tests/**", "README.md", "LICENSE", "CHANGELOG.md", "Cargo.lock"]
@@ -39,7 +43,7 @@ opt-level = 2
 opt-level = 2
 
 [[example]]
-name = "spsc_dscr_bridge"
+name = "spsc_spectral_bridge"
 required-features = ["spsc", "timeseries", "fft"]
 
 [package.metadata.docs.rs]

@@ -41,7 +41,7 @@ if command -v rustup >/dev/null; then
     done <<< "$installed"
 fi
 if [[ "$found" == false ]]; then
-    echo 'Aucune cible bare-metal 32 bits détectée. La CI vérifie thumbv6m-none-eabi.'
+    echo 'No 32-bit bare-metal target installed. CI checks thumbv6m-none-eabi.'
 fi
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --no-default-features
@@ -56,7 +56,7 @@ cargo test --locked --doc --all-features
 cargo run --locked --example dynamic_projection
 cargo run --locked --example soa_windowing --features timeseries
 cargo run --locked --example spectral_conditioning --features "timeseries fft"
-cargo run --locked --example spsc_dscr_bridge --features "spsc timeseries fft"
+cargo run --locked --example spsc_spectral_bridge --features "spsc timeseries fft"
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
 cargo build --locked --release --no-default-features
 cargo build --locked --release --all-features

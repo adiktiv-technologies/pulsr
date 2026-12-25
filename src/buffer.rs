@@ -8,9 +8,9 @@ use core::{marker::PhantomData, mem::size_of, ptr::NonNull, slice};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Action when the maximum unread length is reached.
 pub enum BackpressurePolicy {
-    /// Reject the incoming batch with Full and leave the queue unchanged.
+    /// Reject the incoming batch with `Full` and leave the queue unchanged.
     RejectNewest,
-    /// Evict the oldest unread batch. A pinned SPSC collision still returns Full.
+    /// Evict the oldest unread batch. A pinned SPSC collision still returns `Full`.
     SkipOldest,
 }
 
@@ -46,7 +46,7 @@ impl<T: Copy> LocalBipBuffer<T> {
     /// Preallocates storage for C samples in batches of B.
     ///
     /// # Errors
-    /// Invalid geometry (B and C must be powers of two with C ≥ B), zero-sized element, layout overflow or null allocation.
+    /// Returns an error for invalid B or C, a zero-sized element, layout overflow, or a null allocation.
     pub fn allocate(
         batch_size: usize,
         capacity: usize,
@@ -114,7 +114,7 @@ impl<T: Copy> LocalBipBuffer<T> {
         self.len == 0
     }
     /// Saturates at usize::MAX.
-    /// Number of batches evicted by SkipOldest.
+    /// Number of batches evicted by `SkipOldest`.
     pub const fn skipped_batches(&self) -> usize {
         self.skipped
     }
@@ -129,7 +129,7 @@ impl<T: Copy> LocalBipBuffer<T> {
     /// Copies one batch, assigning the next stream identifier.
     ///
     /// # Errors
-    /// InvalidBatchLength unless exactly B samples, Full on rejection or ID exhaustion.
+    /// `InvalidBatchLength` unless exactly B samples, `Full` on rejection or ID exhaustion.
     pub fn push_batch(
         &mut self,
         values: &[T],
@@ -215,7 +215,7 @@ impl<T: Copy> LocalBipBuffer<T> {
     /// Advances the read cursor by count samples.
     ///
     /// # Errors
-    /// InvalidBatchLength if count exceeds len or is not divisible by B.
+    /// `InvalidBatchLength` if count exceeds len or is not divisible by B.
     pub fn consume(&mut self, count: usize) -> Result<(), PulseError> {
         if count > self.len || count % self.batch_size != 0 {
             return Err(PulseError::InvalidBatchLength {
@@ -315,7 +315,7 @@ impl<T: Copy> WindowStorage<T> {
 }
 
 #[cfg(feature = "timeseries")]
-/// Requires `timeseries`. One cursor advances equal-length columns together.
+/// *Available on crate feature `timeseries` only.* One cursor advances equal-length columns together.
 pub struct LocalSoaBipBuffer<T: Copy> {
     data: LocalBipBuffer<T>,
     time_offset: usize,
@@ -326,7 +326,7 @@ impl<T: Copy> LocalSoaBipBuffer<T> {
     /// Preallocates storage for C samples in batches of B.
     ///
     /// # Errors
-    /// Invalid geometry (B and C must be powers of two with C ≥ B), zero-sized element, layout overflow or null allocation.
+    /// Returns an error for invalid B or C, a zero-sized element, layout overflow, or a null allocation.
     pub fn allocate(
         batch_size: usize,
         capacity: usize,
@@ -352,7 +352,7 @@ impl<T: Copy> LocalSoaBipBuffer<T> {
     pub const fn is_empty(&self) -> bool {
         self.data.is_empty()
     }
-    /// Number of batches evicted by SkipOldest.
+    /// Number of batches evicted by `SkipOldest`.
     pub const fn skipped_batches(&self) -> usize {
         self.data.skipped_batches()
     }
@@ -368,7 +368,7 @@ impl<T: Copy> LocalSoaBipBuffer<T> {
     /// Copies one pair of columns and derives inclusive time bounds.
     ///
     /// # Errors
-    /// InvalidBatchLength unless both lengths equal B, Full on rejection or ID exhaustion.
+    /// `InvalidBatchLength` unless both lengths equal B, `Full` on rejection or ID exhaustion.
     pub fn push_soa_batch(
         &mut self,
         timestamps: &[u64],
@@ -422,7 +422,7 @@ impl<T: Copy> LocalSoaBipBuffer<T> {
     /// Advances the read cursor by count samples.
     ///
     /// # Errors
-    /// InvalidBatchLength if count exceeds len or is not divisible by B.
+    /// `InvalidBatchLength` if count exceeds len or is not divisible by B.
     pub fn consume(&mut self, count: usize) -> Result<(), PulseError> {
         self.data.consume(count)
     }

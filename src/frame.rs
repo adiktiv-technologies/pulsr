@@ -95,7 +95,7 @@ impl<T: 'static> FrameFamily for WindowedFamily<T> {
 
 #[cfg(feature = "timeseries")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// Paired timestamp and value columns of equal length. Requires `timeseries`.
+/// Paired timestamp and value columns of equal length. *Available on crate feature `timeseries` only.*
 pub struct SoaSlice<'a, T> {
     /// Lineage of the samples contributing to this frame.
     pub meta: BatchMeta,
@@ -106,7 +106,7 @@ pub struct SoaSlice<'a, T> {
 }
 
 #[cfg(feature = "timeseries")]
-/// Family of paired timestamp and sample columns. Requires `timeseries`.
+/// Family of paired timestamp and sample columns. *Available on crate feature `timeseries` only.*
 pub struct SoaFamily<T>(PhantomData<T>);
 #[cfg(feature = "timeseries")]
 impl<T: 'static> FrameFamily for SoaFamily<T> {
@@ -115,7 +115,7 @@ impl<T: 'static> FrameFamily for SoaFamily<T> {
 
 #[cfg(feature = "fft")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// One-sided complex spectrum with window lineage. Requires `fft`.
+/// One-sided complex spectrum with window lineage. *Available on crate feature `fft` only.*
 pub struct WindowedSpectrum<'a, T> {
     /// Lineage of the samples contributing to this frame.
     pub meta: BatchMeta,
@@ -124,7 +124,7 @@ pub struct WindowedSpectrum<'a, T> {
 }
 
 #[cfg(feature = "fft")]
-/// Family of tracked one-sided spectra. Requires `fft`.
+/// Family of tracked one-sided spectra. *Available on crate feature `fft` only.*
 pub struct SpectrumFamily<T>(PhantomData<T>);
 #[cfg(feature = "fft")]
 impl<T: 'static> FrameFamily for SpectrumFamily<T> {

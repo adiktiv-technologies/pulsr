@@ -32,7 +32,7 @@ pub trait Sink<In: FrameFamily> {
     /// Accepts a frame for the duration of the call.
     ///
     /// # Errors
-    /// Propagates a consumer failure, including DspLengthMismatch for an invalid state dimension.
+    /// Propagates a consumer failure, including `DspLengthMismatch` for an invalid state dimension.
     fn send<'a>(&mut self, item: In::Frame<'a>) -> Result<(), PulseError>;
 }
 /// Wraps a fallible closure as a synchronous sink.
@@ -216,7 +216,7 @@ impl<I: FrameFamily, S: Stage<I>, K: Sink<S::Out>> Builder<I, S, K> {
     /// Validates B and C, allocates stages and checks minimum capacity.
     ///
     /// # Errors
-    /// NotPowerOfTwo for invalid geometry, stage allocation errors, or InvalidCapacity if C is below B or a declared window size.
+    /// `NotPowerOfTwo` for invalid geometry, stage allocation errors, or `InvalidCapacity` if C is below B or a declared window size.
     pub fn build(mut self) -> Result<Pipeline<I, S, K>, AllocError> {
         power("batch_size", self.batch_size)?;
         power("capacity", self.capacity)?;
@@ -278,7 +278,7 @@ impl<I: FrameFamily, S: Stage<I>, K: Sink<S::Out>> Pipeline<I, S, K> {
     /// Processes a nonempty multiple of B and delivers all resulting frames.
     ///
     /// # Errors
-    /// InvalidBatchLength for invalid input or unequal columns. Propagates the first stage or sink failure without rolling back previous outputs.
+    /// `InvalidBatchLength` for invalid input or unequal columns. Propagates the first stage or sink failure without rolling back previous outputs.
     pub fn push<'a>(&mut self, input: I::Frame<'a>) -> Result<(), PulseError> {
         self.stage.process(input, &mut |out| self.sink.send(out))
     }
@@ -296,7 +296,7 @@ macro_rules! buffer_helper {
             /// Creates a matching local queue with this builder's B and C.
             ///
             /// # Errors
-            /// Invalid geometry (B and C must be powers of two with C ≥ B), zero-sized element, layout overflow or null allocation.
+            /// Returns an error for invalid B or C, a zero-sized element, layout overflow, or a null allocation.
             pub fn allocate_local_buffer(
                 &self,
                 policy: BackpressurePolicy,
@@ -310,17 +310,17 @@ buffer_helper!(SliceFamily);
 buffer_helper!(TrackedSliceFamily);
 
 #[cfg(feature = "timeseries")]
-/// Starts a paired timestamp/value channel. Requires `timeseries`.
+/// Starts a paired timestamp/value channel. *Available on crate feature `timeseries` only.*
 pub fn channel_soa<T: 'static>(batch_size: usize, capacity: usize) -> Builder<SoaFamily<T>> {
     builder(batch_size, capacity)
 }
 
 #[cfg(feature = "timeseries")]
 impl<T: Copy + 'static, S: Stage<SoaFamily<T>>, K> Builder<SoaFamily<T>, S, K> {
-    /// Creates a matching paired local queue. Requires `timeseries`.
+    /// Creates a matching paired local queue. *Available on crate feature `timeseries` only.*
     ///
     /// # Errors
-    /// Invalid geometry (B and C must be powers of two with C ≥ B), zero-sized element, layout overflow or null allocation.
+    /// Returns an error for invalid B or C, a zero-sized element, layout overflow, or a null allocation.
     pub fn allocate_local_soa_buffer(
         &self,
         policy: BackpressurePolicy,
@@ -368,7 +368,7 @@ impl<I: FrameFamily, S: Stage<I>, K> Builder<I, S, K> {
             _marker: PhantomData,
         }
     }
-    /// Appends a real FFT of the current frame size. Requires `fft`.
+    /// Appends a real FFT of the current frame size. *Available on crate feature `fft` only.*
     pub fn fft_real(self, window_fn: WindowFn) -> Builder<I, Chain<S, RealFftStage>, K>
     where
         RealFftStage: Stage<S::Out>,
@@ -376,7 +376,7 @@ impl<I: FrameFamily, S: Stage<I>, K> Builder<I, S, K> {
         let size = self.frame_size;
         self.append(RealFftStage::new(size, window_fn), size)
     }
-    /// Appends D contiguous bands where 1 ≤ D ≤ N/2 + 1. Requires `fft`.
+    /// Appends D contiguous bands where 1 ≤ D ≤ N/2 + 1. *Available on crate feature `fft` only.*
     pub fn reduce_spectrum(
         self,
         target_dim: usize,
@@ -403,7 +403,7 @@ mod channels {
                 #[doc=$description]
                 ///
                 /// # Errors
-                /// Invalid geometry, zero-sized element, layout overflow or failed arena allocation.
+                /// Returns an error for invalid geometry, zero-sized elements, layout overflow, or allocation failure.
                 pub fn $method(
                     &self,
                     policy: BackpressurePolicy,
@@ -417,7 +417,7 @@ mod channels {
                 #[doc=$description]
                 ///
                 /// # Errors
-                /// Zero-sized element, layout overflow or failed arena allocation.
+                /// Returns an error for zero-sized elements, layout overflow, or allocation failure.
                 pub fn $method(
                     &self,
                     policy: BackpressurePolicy,
@@ -433,7 +433,7 @@ mod channels {
         spsc_channel,
         SpscProducer,
         SpscConsumer,
-        "Allocates a matching scalar pair with `spsc`."
+        "Allocates a matching scalar pair. *Available on crate feature `spsc` only.*"
     );
     helper!(
         TrackedSliceFamily,
@@ -441,7 +441,7 @@ mod channels {
         spsc_channel,
         SpscProducer,
         SpscConsumer,
-        "Allocates a matching tracked pair with `spsc`."
+        "Allocates a matching tracked pair. *Available on crate feature `spsc` only.*"
     );
     #[cfg(feature = "timeseries")]
     helper!(
@@ -450,6 +450,6 @@ mod channels {
         spsc_soa_channel,
         SpscSoaProducer,
         SpscSoaConsumer,
-        "Allocates a matching pair with `spsc` and `timeseries`."
+        "Allocates a matching pair. *Available on crate features `spsc` and `timeseries` only.*"
     );
 }

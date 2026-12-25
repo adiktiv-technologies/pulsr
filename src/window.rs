@@ -62,7 +62,7 @@ impl<T: Copy> WindowStage<T> {
     /// Reserves N samples and N/min(B,H) metadata slots.
     ///
     /// # Errors
-    /// NotPowerOfTwo for invalid B, N or H, InvalidWindow for H > N, or a storage error for ZST, overflow or null allocation.
+    /// `NotPowerOfTwo` for invalid B, N or H, `InvalidWindow` for H > N, or a storage error for ZST, overflow or null allocation.
     pub fn allocate(&mut self, batch_size: usize) -> Result<(), AllocError> {
         power("batch_size", batch_size)?;
         power("window_size", self.size)?;

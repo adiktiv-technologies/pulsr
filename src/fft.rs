@@ -9,7 +9,7 @@ use realfft::{RealFftPlanner, RealToComplex};
 
 /// Periodic FFT windows evaluated at phase i/N.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// Requires `fft`. Coefficients are computed once during allocation.
+/// *Available on crate feature `fft` only.* Coefficients are computed once during allocation.
 pub enum WindowFn {
     /// Unit gain at every sample.
     Rectangular,
@@ -49,7 +49,7 @@ struct Plan {
 }
 
 /// Unnormalized real-to-complex transform. Bypass suppresses emission.
-/// Requires `fft`. Consumes exactly N real samples per active call.
+/// *Available on crate feature `fft` only.* Consumes exactly N real samples per active call.
 pub struct RealFftStage {
     size: usize,
     window: WindowFn,
@@ -114,7 +114,7 @@ impl RealFftStage {
     /// Builds a plan and reserves all workspaces using the configured FFT size.
     ///
     /// # Errors
-    /// NotPowerOfTwo for invalid N, InvalidCapacity for N < 2 or layout overflow, VmMappingFailed on null aligned allocation.
+    /// `NotPowerOfTwo` for invalid N, `InvalidCapacity` for N < 2 or layout overflow, `VmMappingFailed` on null aligned allocation.
     pub fn allocate(&mut self, _batch_size: usize) -> Result<(), AllocError> {
         validate_size(self.size)?;
         let weights = Aligned::from_fn(self.size, |i| self.window.weight(i, self.size))?;

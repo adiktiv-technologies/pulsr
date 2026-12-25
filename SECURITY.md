@@ -1,44 +1,44 @@
-# Sécurité de pulsr
+# Security policy
 
-## Signalement
+## Reporting
 
-Le canal privé et l’adresse de contact attendent la configuration de l’organisation. Ne pas publier de détail exploitable, secret ou donnée d’acquisition dans une issue ou une PR publique.
+A private reporting channel and contact address have yet to be configured. Do not include exploit details, secrets, or captured telemetry in public issues or pull requests.
 
-## Frontières de confiance
+## Trust boundaries
 
-- Les dimensions et longueurs viennent de l’application. `geometry` refuse zéro, les puissances invalides et C < B avant allocation des arènes. `Validate` rejette les trames vides ou partielles. Voir `tests/core.rs`, tests `geometry` et `refusals`.
-- Les étapes tierces s’exécutent dans le processus appelant. Borner les dimensions selon le budget disponible avant réservation. La projection utilise `try_reserve_exact` (test `projection_limits`). Les horodatages sont opaques et ne prouvent aucune origine.
-- `Layout::array`, `align_to` et `extend` vérifient tailles et alignements. ZST et débordements donnent `InvalidCapacity` (`refusals`). Un pointeur nul donne `VmMappingFailed`. Un allocateur configuré pour interrompre le processus ou une saturation du système peuvent empêcher tout retour d’erreur.
-- Dans `src/buffer.rs`, chaque arène a un seul propriétaire. L’allocation est unique, libérée avec le même layout. Un lot tient dans un emplacement entier. Les valeurs et métadonnées sont initialisées avant publication de la longueur. Les prêts empêchent l’écriture concurrente. Ne jamais déréférencer le pointeur de base hors des régions initialisées ou après libération.
-- `RejectNewest` refuse sans mutation. `SkipOldest` rend les pertes observables. `wrap_and_retry` vérifie l’alignement, les limites des tranches et la reprise après déconnexion. `zero_alloc::hot_path` couvre le chemin chaud du thread synchrone.
+- The application supplies dimensions, data, and callbacks. Limit untrusted sizes before construction. Stage allocation precedes the builder's final capacity check. Small hops increase copying costs. Third-party plans and vectors may abort on memory exhaustion.
+- Queue geometry rejects zero, non-power-of-two sizes, and C < B before allocating an arena. `Validate` rejects empty or partial frames. The example projection uses `try_reserve_exact`. See `core::geometry`, `core::refusals`, and `core::projection_limits`.
+- Timestamps and identifiers do not authenticate data. Validate non-finite or excessive amplitudes upstream. The DSP stages do not filter these values. Custom stages run inside the caller's process.
+- `RejectNewest` refuses admission without mutation. `SkipOldest` makes evictions observable. A downstream error does not roll back effects. Account for repeated outputs when retrying a local region.
 
-## Contrôles
+## Allocation and borrowing
 
-Après `cargo fetch --locked`, hors ligne avec outils et cibles installés, exécuter `CARGO_NET_OFFLINE=true ./scripts/check.sh`. Avec Gitleaks installé, `gitleaks dir .` inspecte le dossier local et `gitleaks git .` l’historique existant sans réseau.
+`Layout::array`, `align_to`, and `extend` check size and alignment. Zero-sized samples and overflowing layouts return `InvalidCapacity`. A null allocation returns `VmMappingFailed`. An aborting allocator may terminate the process before any error can be returned.
 
-Avec accès réseau et outils installés, exécuter `cargo audit` et `cargo deny check advisories licenses sources` pour actualiser les bases et contrôler le graphe verrouillé. Un cache hors ligne ne garantit pas la fraîcheur des avis. Ces commandes complémentaires ne font pas partie du script. La CI distante nécessite GitHub et rustup. Les jobs ont un accès en lecture seule. Le SHA de checkout provient de la [référence officielle v4.2.2](https://api.github.com/repos/actions/checkout/git/ref/tags/v4.2.2). Vérifier de nouveau le commit source à chaque mise à jour.
+Each arena in `src/buffer.rs` has one owner and is freed with its original layout. Every batch fits a whole slot. Values and records are initialized before readers can observe them. Local loans exclude mutation. Diagnostic addresses do not grant permission to read uninitialized, concurrently written, or freed memory. See `core::wrap_and_retry` and `zero_alloc::hot_path`.
 
-## Arènes du Jalon 2
+`LocalSoaBipBuffer` extends the layout twice to separate values, timestamps, and records. Each sample column retains natural alignment, raised to at least 64 bytes under `simd`. Both lengths are checked before indexing. Timestamp writes immediately follow value admission under exclusive access with no intervening fallible operation. See `timeseries::soa_lengths` and `timeseries::lockstep`.
 
-`LocalSoaBipBuffer` utilise deux extensions de layout vérifiées. Les valeurs, horodatages et métadonnées ne se chevauchent pas. La base de chaque colonne respecte son alignement naturel, relevé à 64 octets sous `simd`. Les tailles sont vérifiées avant accès aux extrémités. L’écriture de la colonne temporelle suit immédiatement l’admission des valeurs sous emprunt exclusif, sans opération faillible entre les deux. Voir `timeseries::soa_lengths` et `timeseries::lockstep`.
+`WindowStorage` keeps its head at zero and lends only the initialized prefix. Once the loan ends, an overlap-safe copy moves the retained samples and metadata. The hop divides the window and spans a whole number of records. See `window::geometry`, `window::split_and_hop`, and `window::bypass_and_error`.
 
-`WindowStorage` maintient la tête à zéro et n’expose que le préfixe initialisé. Les déplacements de recouvrement utilisent une copie autorisant le chevauchement, après la fin du prêt. Le pas divise la fenêtre et représente un nombre entier de fiches. Voir `window::geometry`, `window::split_and_hop` et `window::bypass_and_error`.
+## Spectral buffers and latest state
 
-Borner N avant construction pour les entrées non fiables. Le contrôle de capacité final suit l’allocation et un petit H augmente le coût de copie. Les temps et identifiants fournis par l’appelant ne constituent aucune preuve d’intégrité. Une erreur aval ne garantit pas une livraison unique en cas de reprise.
+- `src/aligned.rs` exposes storage for `Copy` elements only after full initialization. The sink publishes metadata only after copying a correctly sized frame. `clear()` does not securely erase the underlying bytes. See `latest_sink::cadence` and `latest_sink::invalid_storage`.
+- With `simd`, the weight, destructive input, power, reduced output, and latest-state buffers have at least 64-byte alignment. The scratch and spectrum vectors from `realfft` have natural alignment. `fft::million_windows` checks six addresses. `fft::overlap_wrap` checks retained input samples.
+- `src/simd.rs` checks lengths before calling intrinsics. Loads accept unaligned input, vector loops handle complete groups, and scalar code handles tails. AVX2 requires compile-time support or positive runtime detection. `src/reduction.rs` borrows the C representation of `Complex<f32>` as adjacent pairs of floats. Recheck this layout when upgrading `num-complex`. See `simd::scalar_parity`.
 
-## Calcul spectral et dernier état
+## SPSC memory ordering
 
-- `src/aligned.rs` vérifie le layout et refuse les ZST. Le stockage de valeurs Copy devient lisible après initialisation complète. Le dernier état ne publie ses métadonnées qu’après la copie d’une trame de longueur exacte. `clear` retire l’accès logique sans effacement sécurisé. Les pointeurs exposés servent au diagnostic. Voir `latest_sink::cadence` et `latest_sink::invalid_storage`.
-- Les poids, l’entrée destructive, les puissances, la sortie réduite et le dernier état respectent l’alignement renforcé sous simd. Le scratch et le spectre sont des Vec de realfft avec leur alignement naturel. `fft::million_windows` contrôle six adresses. `fft::overlap_wrap` contrôle le recouvrement.
-- `src/simd.rs` vérifie les longueurs avant les appels aux intrinsèques. Les chargements tolèrent des entrées non alignées, les boucles ne traitent que des groupes complets et les queues sont scalaires. AVX2 nécessite une cible compatible ou une détection positive. `src/reduction.rs` emprunte la représentation C de Complex<f32> comme paires de deux f32 sans modifier les données. Revalider cette disposition lors des mises à jour de num-complex. Voir `simd::scalar_parity`.
-- Limiter N et D selon les ressources disponibles avant construction. Les allocations internes du plan et des Vec tiers peuvent interrompre le processus en cas d’épuisement. Les valeurs NaN, infinies ou d’amplitude excessive ne sont pas filtrées. Les entrées non fiables nécessitent une validation métier.
+Endpoints cannot be cloned. Publication and draining each require exclusive access to their endpoint. Only `Copy + Send` values can cross threads. Never dereference a diagnostic pointer during a write.
 
-## Protocole SPSC et invariants de src/spsc.rs
+1. **Publication.** Each ring counter uses `usize` on a separate 64-byte-aligned line. Checked geometry bounds 2C and 2K, where K = C/B. The mask is 2K − 1, so `usize::MAX` cannot name a physical slot. Only the producer writes `tail`. It writes values, optional timestamps, and metadata before a Release store. The reader's Acquire load of `tail` observes initialized data.
+2. **Claim.** The reader publishes `pin` with Release. An AcqRel CAS from h to h validates `head` before sampling `tail`, even if the counter wrapped while the reader was suspended. A subsequent competing eviction acquires this publication. Later writes cannot cross the pinned base and complete another counter cycle before the claim. The AcqRel CAS from h to t detaches a published prefix. An Acquire failure retries without exposing a slice.
+3. **Collision.** For a loan of m ≤ K batches starting at h, sequential writes first encounter the pinned base at h + 2K. No second drain can advance the reader while that loan is live. At least K subsequent admissions have filled the logical queue by the time of collision. The writer's Acquire load of `head` observes the claim or later evictions. Its Acquire load of `pin` then observes the pin or its release. A matching base returns `Full` before writing. A concurrent claim of unread slots cannot include the writer's free slot.
+4. **Eviction and release.** `SkipOldest` attempts an AcqRel CAS after writing the free slot and before publication. Success removes one batch and increments the saturating count. Failure means the reader already made room. The RAII guard stores `FREE` with Release after the last read, including on errors and panic unwinding. Peer liveness flags use Release stores and Acquire loads. Checking closure before sampling `tail` preserves the final publication.
+5. **Limits.** A reader suspended indefinitely during a loan can cause repeated `Full` responses. Stress tests check delivered pairs, IDs, and accounting. Targeted tests cover collisions, errors, unwinding, and counter wrap. They do not exhaust all thread interleavings.
 
-Les deux extrémités ne sont pas clonables. Les appels de publication et de drainage exigent un emprunt exclusif de leur extrémité. Le partage interne de l’allocation brute est limité à T Copy + Send entre threads. Les pointeurs exposés servent au diagnostic. Les déréférencer pendant une écriture est interdit.
+## Verification
 
-1. Chaque compteur est un usize sur une ligne distincte de 64 octets. La géométrie vérifiée borne 2C et 2K. Le masque vaut 2K − 1, la sentinelle usize::MAX ne peut donc désigner une case. Le producteur est l’unique auteur de tail. Il écrit valeurs, temps éventuels et métadonnées avant le store Release. Le load Acquire de tail rend ces écritures visibles au lecteur.
-2. Le lecteur publie pin en Release. Un CAS AcqRel de head de h vers h valide ce candidat avant la lecture de tail, même après une longue suspension et un tour du compteur. Un saut concurrent postérieur acquiert cette publication. Les écritures suivantes ne peuvent franchir la base épinglée et provoquer un nouveau tour complet entre validation et prise. Le CAS AcqRel de h vers t détache uniquement un préfixe publié. Un échec Acquire relance la prise sans exposer de tranche.
-3. Pour une concession de m ≤ K lots, le producteur avance séquentiellement vers la première collision possible en h + 2K. Tant que cette concession vit, aucun second drainage ne peut avancer la tête. À la collision, au moins K admissions après la concession ont rempli la file. Le producteur contrôle donc la base épinglée avant de réutiliser la première case. Le load Acquire de head voit la prise ou les sauts qui la suivent, puis celui de pin voit l’épinglage ou sa libération. Si la base correspond, Full précède toute écriture. Une prise concurrente portant sur les lots encore en file ne peut inclure la case d’écriture, située hors de ce préfixe.
-4. SkipOldest tente un CAS AcqRel après écriture dans la case libre et avant publication. Un succès retire un seul lot et incrémente le compteur saturant. Un échec signifie que le lecteur a déjà libéré de la place. La garde Pin publie FREE en Release après la dernière lecture, sur retour, erreur ou déroulement de pile. Les indicateurs de vie sont publiés en Release et consultés en Acquire. Lire la fermeture avant tail empêche de manquer une dernière publication.
-5. Les tests de stress contrôlent chaque paire livrée, les identifiants et la conservation comptable. Les tests ciblés couvrent collision, erreur, panique et débordement de usize. Ils ne constituent pas une exploration exhaustive des entrelacements. Une interruption définitive du lecteur pendant un prêt peut provoquer des refus Full persistants.
+After `cargo fetch --locked`, run `CARGO_NET_OFFLINE=true ./scripts/check.sh` with the required tools and targets installed. With Gitleaks installed, `gitleaks dir .` scans the checkout and `gitleaks git .` scans local history offline.
+
+For current advisory data, run `cargo audit` and `cargo deny check advisories licenses sources` with network access. Cached advisories may be stale. These checks are separate from the verification script. CI uses read-only repository permissions. Verify the checkout commit against the [upstream tag](https://api.github.com/repos/actions/checkout/git/ref/tags/v4.2.2) when updating the action.

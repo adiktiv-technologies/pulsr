@@ -1,35 +1,45 @@
 # Changelog
 
-Les versions suivent SemVer.
+This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-25
+
+### Changed
+
+- Translated the crate documentation, repository guides, and contribution materials into English.
+- Updated the crates.io metadata, README, and docs.rs overview with installation instructions, sizing rules, portability tables, and runnable examples.
+- Renamed the threaded example to `spsc_spectral_bridge`.
+
+The public library API, features, dependencies, and runtime behavior are unchanged.
+
 ## [0.2.0] - 2026-12-25
 
-### Transport et intégration
+### Added
 
-- Canaux SPSC scalaires, suivis et SoA sans dépendance externe sur cibles avec CAS de largeur pointeur.
-- Épinglage des lectures, évictions comptées, fermeture explicite et drainage final.
-- Documentation des contrats publics, exemple dscr à deux threads et qualification de portabilité.
-- Abandon du double mapping MMU. Les erreurs historiques de mapping restent réservées.
+- Sliding windows with aligned storage, per-block lineage, and frame-boundary bypass.
+- Dependency-free `timeseries` support with paired columns, sample-accurate window timestamps, and a projection example.
+- A preallocated latest-state sink with a publication counter and borrowed reads.
+- Optional real FFTs with periodic windows, tracked spectra, and three dynamic band reductions.
+- NEON, SSE2, and AVX2 kernels, scalar parity tests, and a million-window endurance test.
+- Dependency-free scalar, tracked, and paired SPSC queues on targets with pointer-width CAS. Readers pin snapshots, writers count evictions, and readers can drain pending batches after shutdown.
+- A two-thread example, documented public contracts, and checks for allocation behavior, recovery, and portability.
 
-### Jalon 3
+### Changed
 
-- Dernier état préalloué dans le noyau, avec compteur de publications et lecture empruntée.
-- Feature `fft` avec std, FFT réelle périodique, spectre suivi et trois réductions dynamiques.
-- Noyaux NEON, SSE2 et AVX2, tests de parité et endurance sur un million de fenêtres.
+- Selected portable bipartite arenas over double-mapped virtual memory. The legacy mapping errors remain available for compatibility.
 
-### Ajouts
+## [0.1.0] - 2026-12-25
 
-- Fenêtres glissantes alignées, lignage par sous-bloc et commutation par trame.
-- Feature `timeseries` sans dépendance, tampon SoA et horodatage exact des fenêtres.
-- Exemple de projection SoA et contrôles de non-allocation, de portabilité et de reprise.
+### Added
 
-## 0.1.0
+- Synchronous Rust 2021 core using `no_std` and `alloc`, with raw and tracked channels.
+- Borrowing stage composition and a dynamic projection example.
+- Local bipartite storage, two backpressure policies, and optional 64-byte alignment.
+- Allocation and portability checks with read-only CI permissions.
 
-### Ajouts
-
-- Noyau synchrone pulsr en Rust 2021 no_std + alloc, canaux simples et suivis.
-- Chaînage de traitements emprunteurs et exemple de projection dynamique.
-- Tampon local bipartite, deux politiques de saturation et alignement optionnel à 64 octets.
-- Tests de non-allocation, vérification de portabilité et CI en lecture seule.
+[Unreleased]: https://github.com/adiktiv-technologies/pulsr/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/adiktiv-technologies/pulsr/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/adiktiv-technologies/pulsr/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/adiktiv-technologies/pulsr/releases/tag/v0.1.0

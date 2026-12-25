@@ -1,59 +1,67 @@
-# Architecture de pulsr
+# pulsr architecture
 
-## Flux synchrone
+## Synchronous processing
 
-Le moteur aval possède le temps, l’acquisition, les entrées-sorties et l’allocateur. Le canal valide les trames et appelle le consommateur sur la pile courante. Il n’ouvre aucun descripteur et ne démarre aucun thread. La capacité du pipeline décrit la géométrie du tampon optionnel. Construire le pipeline seul ne réserve aucune file.
+The application owns the clock, I/O, allocator, and threads. A pipeline invokes its sink on the caller's stack. Its capacity describes an optional queue. Building a pipeline alone does not create a queue.
 
-1. `build` vérifie B et C puis appelle `allocate(B)` dans l’ordre du chaînage. B reste la référence d’ingestion. Chaque étape choisit sa propre dimension et réserve sa mémoire de travail.
-2. `push` vérifie une longueur positive divisible par B via `Validate`. Une région forme une trame, même si elle contient plusieurs lots. `process` peut produire zéro, une ou plusieurs trames. Une étape souhaitant traiter chaque lot séparément découpe son entrée en blocs de B.
-3. Le GAT `FrameFamily::Frame<'a>` décrit la même représentation pour chaque emprunt. Le HRTB `for<'a> FnMut(...)` permet de prêter un tampon de sortie pendant l’appel sans lier sa durée de vie à celle de l’entrée. `Chain` et `Pipeline` transmettent directement une fermeture à `process`. Aucune boîte dynamique. La borne `T: 'static` porte sur le type des éléments, la tranche reste temporaire.
+1. `build()` checks that B and C are positive powers of two. It calls `allocate(B)` on each stage in order, then checks the minimum capacity. B remains the ingestion size. Each stage reserves its own workspace.
+2. `Validate` accepts a nonempty multiple of B. One contiguous region is one frame, even if it contains several batches. A stage may split a frame into B-element blocks and emit zero or more outputs.
+3. The generic associated type `FrameFamily::Frame<'a>` describes a frame for each borrow lifetime. A higher-ranked `for<'a> FnMut(...)` callback lets a stage lend its output buffer without tying that loan to the input lifetime. `Chain` and `Pipeline` pass closures directly. The `T: 'static` bound applies to the element type. The slice itself is temporary.
 
-## Arène locale
+## Local queues
 
-B = 2^k et C = 2^q avec q ≥ k. La tête et la longueur restent multiples de B. La prochaine écriture commence à `(head + len) & (C - 1)`, au plus à C − B. Une seule copie de B éléments remplit un emplacement sans trou. La région A contient `min(len, C - head)` éléments, la région B le reste depuis zéro. Avancer la tête au bord promeut automatiquement B. Le curseur est conservé à vide.
+B = 2^k and C = 2^q with q ≥ k. The read cursor and unread length are multiples of B. Each write starts at `(head + len) & (C - 1)`, at most C − B. A batch always fits without padding at the end of the ring. Region A contains `min(len, C - head)` samples. Region B starts at zero and holds the remainder. Consuming A promotes B automatically. An empty queue retains its cursor.
 
-Un seul `Layout` juxtapose C valeurs et C/B enregistrements alignés. Seule la base est garantie alignée à 64 octets avec `simd`. Les lots suivants conservent cet alignement si leur taille en octets en est multiple. Le tampon est local, sans synchronisation.
+One checked layout holds C values, an optional column of C timestamps, and C/B batch records. With `simd`, each sample column starts at a boundary of at least 64 bytes. Interior batches retain this alignment when their stride in bytes is divisible by 64. SoA admission checks both lengths before changing the queue. Values and timestamps always share the same cursor and length.
 
-`RejectNewest` conserve l’état sur refus. `SkipOldest` libère exactement un lot et incrémente un compteur saturant. Les identifiants partent de zéro et suivent les admissions réussies. Après `u64::MAX` toute nouvelle admission renvoie `Full` pour éviter la réutilisation. Les horodatages viennent de l’appelant. `front` fusionne les bornes de la première et de la dernière métadonnée de A.
+`RejectNewest` leaves a full queue unchanged. `SkipOldest` evicts one batch and increments a saturating counter. The physical write position stays the same. IDs start at zero and advance only on admission. Once `u64::MAX` has been assigned, further admissions return `Full`. Callers choose timestamp units. `front()` merges the outer endpoints of region A.
 
-Le drainage renvoie le nombre d’éléments livrés en cas de succès. Chaque région est retirée après `Ok`. Une erreur conserve la région refusée et la suite. Les effets déjà produits dans une étape ou un consommateur ne sont pas annulés. Prévoir un traitement idempotent si une reprise est nécessaire.
+Local drains remove each region only after the sink accepts it. An error leaves the rejected region and any later region queued. Downstream state and prior effects persist. Replaying the region may repeat work.
 
-## Portabilité
+## Windows and continuity
 
-Indices, longueurs et pertes utilisent `usize`. Les données 64 bits résident dans `BatchMeta`, la colonne temporelle optionnelle et le compteur local de publications, sans atomiques. Les limites de `Layout` et le rejet des types de taille nulle bornent C à `isize::MAX` au plus, donc la somme de deux indices bornés par C tient dans `usize`. Desktop x86_64 et ARM64, mobile ARMv7 et ARM64, IoT Thumb et RISC-V 32/64 partagent le noyau. Un contrôle croisé de bibliothèque vérifie la compilation. L’édition de liens, le budget mémoire et les mesures temporelles sur matériel appartiennent à l’intégrateur.
+`WindowInput::Sample` infers the sample type from the previous stage. Each `.window(N, H)` raises the minimum capacity to include N. Inserting a window manually through `.stage(WindowStage::new(...))` does not update this hint.
 
-## Fenêtrage et colonnes temporelles
+The window stores N samples and N/G metadata records, where G = min(B, H). G divides B, N, and H. After emitting a window, an overlapping copy moves N − H samples and their records back to the aligned base. More overlap increases the copy cost. `reset()` discards the retained prefix without freeing memory.
 
-`WindowInput::Sample` identifie le type à partir de la sortie précédente. Chaque appel à `.window(N, H)` relève le minimum de capacité du builder. Après contrôle des puissances de B et C, les étapes valident et allouent leur mémoire avant le contrôle final C ≥ max(B, N). L’ajout manuel par `.stage(WindowStage::new(...))` ne renseigne pas ce minimum. Préférer `.window` pour la validation de capacité.
+When the frame's ID range exactly matches its batch count, sample i belongs to the first ID plus floor(i/B). Otherwise the original ID bounds are preserved. Tracked frames retain the available time bounds. SoA windows use the timestamps of the exact first and last samples without interpolation.
 
-Le tampon SoA contient les valeurs, puis les horodatages, puis les fiches de lots. Chaque colonne de mesures commence sur sa propre frontière d’alignement. Une seule paire tête/longueur gouverne les trois zones. Une admission vérifie les deux longueurs avant de modifier la file. `SkipOldest` laisse la position physique d’écriture inchangée.
+`Bypassable` samples its mode once per call. Bypass forwards the entire frame and freezes the inner stage. If the sink fails, the window advances past the presented output and stops processing the input suffix. Reset the window through `stage_mut()` at a known boundary when a gap must break continuity. Deduplicate outputs as needed when retrying a local region.
 
-Le tampon de fenêtre conserve N valeurs et N/G métadonnées où G = min(B, H). G divise B, N et H. Chaque ajout de G valeurs complète un nombre entier de fiches. Après émission, la copie chevauchante des N − H valeurs et des fiches correspondantes replace le premier échantillon à la base alignée. Le coût par glissement croît avec le recouvrement. `reset` oublie le préfixe sans libérer la mémoire.
+## Spectral processing
 
-Lorsque les bornes d’identifiants décrivent exactement les lots reçus, le bloc à l’offset i appartient au lot initial + ⌊i/B⌋. Sinon les bornes reçues sont conservées. Sans colonne temporelle, les heures restent celles des trames contributrices. Avec SoA, les horodatages proviennent exactement des échantillons extrêmes, sans interpolation.
+The builder starts with a frame size of B. `.window(N, H)` changes it to N. `.fft_real` retains N as the transform size even though it emits F = N/2 + 1 complex bins. `.reduce_spectrum(D, mode)` changes the hint to D. A custom `.stage` preserves the previous hint. Without windowing, supply exactly B samples per transform.
 
-`Bypassable` choisit son mode une fois par appel et fige son état en bypass. Une région multi-lots constitue un appel. Une erreur du consommateur arrête la trame après glissement de la fenêtre présentée. La file conserve la région entière. Réinjecter cette région peut donc répéter des échantillons ou des effets aval. Pour repartir à une frontière connue, réinitialiser l’étape via `stage_mut()` puis dédupliquer les sorties si nécessaire. Après une perte amont, appeler également `reset()` si les fenêtres ne doivent pas franchir la discontinuité.
+The `fft` feature requires `std`. Setup creates a real FFT plan, scratch storage, weights, a work buffer, and output bins. Weighting reads the immutable window and writes to a separate buffer that the FFT may overwrite. At phase p = i/N the periodic coefficients are:
 
-## Chaîne spectrale
+| Window | Weight |
+|---|---|
+| Rectangular | 1 |
+| Hann | 0.5 − 0.5 cos(2πp) |
+| Hamming | 0.54 − 0.46 cos(2πp) |
 
-La taille logique du builder part de B. `.window(N, H)` la remplace par N. `.fft_real` conserve cette référence pour la réduction même si la trame contient K = N/2 + 1 complexes. `.reduce_spectrum(D, mode)` la remplace par D. Un étage personnalisé ajouté par `.stage` ne signale pas de changement de taille. Sans fenêtrage, présenter exactement B échantillons par FFT.
+The forward FFT is unnormalized. FFT bypass suppresses both computation and output for the current window while upstream windowing continues.
 
-La feature `fft` nécessite std. Le plan réel, le scratch et le spectre sont construits une fois. La pondération lit la fenêtre immuable et écrit dans un tableau distinct que le moteur FFT peut écraser. Les fenêtres périodiques de phase i/N ont pour coefficients 1, 0,5 − 0,5 cos(2πi/N) ou 0,54 − 0,46 cos(2πi/N). La FFT directe ne normalise pas le résultat. Le mode Bypass de la FFT supprime le calcul et l’émission pour la fenêtre courante. Le fenêtrage amont continue.
+Band b spans `floor(bF/D)..floor((b+1)F/D)`. The intermediate product uses `u128` to avoid overflow. With 1 ≤ D ≤ F, every band is nonempty and each bin appears once, including DC and Nyquist. The stage computes squared magnitudes and sums them in ascending bin order. `PowerSum` returns the sum, `PowerMean` the mean, and `RmsMagnitude` the square root of the mean. The stage applies no gain correction or doubling of interior bins.
 
-Les bins DC et Nyquist participent à la réduction. La bande b couvre [⌊bK/D⌋, ⌊(b+1)K/D⌋[. Le produit intermédiaire est élargi à u128 avant division. Pour 1 ≤ D ≤ K, toutes les bandes sont non vides et chaque bin apparaît une fois. Le calcul vectorise les normes carrées, puis additionne les valeurs en ordre croissant. PowerSum donne la somme, PowerMean la moyenne et RmsMagnitude la racine de la moyenne. Aucun doublement des bins intérieurs ni correction de gain n’est appliqué.
+Tracked spectra preserve metadata through reduction. For raw frames, `LatestStateSink` uses the previous publication count as the ID and zero timestamps. Writes cost O(D). Borrowing the latest value costs O(1). The saturating `u64` counter survives `clear()`. Keep this state local to the consumer.
 
-Les entrées suivies conservent les mêmes métadonnées du spectre à la tranche réduite. Le canal brut fournit des tranches sans métadonnées. Dans ce cas, `LatestStateSink` utilise le nombre de publications précédentes comme identifiant. Les écritures coûtent O(D), la lecture O(1). Le compteur u64 sature et reste inchangé lors de `clear`. Aucun partage inter-thread.
+## Portability
 
-Avec `simd`, NEON traite quatre éléments sur AArch64 compatible. Sur x86_64, SSE2 traite quatre éléments et AVX2 huit si activé à la compilation ou détecté avec std. La fin des tranches et les autres cibles utilisent les boucles scalaires. La tolérance absolue de parité testée est 1e-5 sur les jeux de données de `tests/simd.rs`. Le moteur rustfft choisit indépendamment ses propres optimisations.
+Lengths, cursors, and eviction counts use `usize`. Batch IDs, timestamps, and publication counts use ordinary `u64` values. No 64-bit atomics are required. Checked layouts and rejection of zero-sized samples bound C by `isize::MAX`, so adding two indices bounded by C fits in `usize`.
 
-## Transport entre acquisition et moteur
+With `simd`, NEON processes four lanes on compatible AArch64 targets. On x86-64, SSE2 handles four lanes and AVX2 handles eight when enabled at compile time or detected with `std`. Remaining elements and other targets use scalar code. `tests/simd.rs` checks an absolute tolerance of 1e-5 on its test inputs. RustFFT selects its own optimizations separately.
 
-La version 0.2.0 écarte définitivement `vm-ring`. Le double mapping suppose des primitives de mémoire virtuelle qui ne sont pas portables sur iOS et les microcontrôleurs sans MMU. Les arènes bipartites `Local*` et `Spsc*` représentent un repli avec deux tranches au plus, indépendamment de la taille de page. Les variantes historiques BelowOsPageGranularity et VmMappingFailed restent réservées pour compatibilité. La seconde sert aussi à signaler un retour nul de l’allocateur.
+See the [target matrix](../README.md#features-and-targets). Cross-compilation checks library compatibility. The application must verify linking, memory budgets, and timing on its hardware.
 
-Le transport SPSC requiert `target_has_atomic = "ptr"` et un allocateur. Les extrémités sont uniques, transférables entre threads pour T Copy + Send. Le code appelant choisit les threads et sa stratégie d’attente. Aucune boucle de blocage côté producteur. Un consommateur en concurrence avec des évictions peut recommencer sa prise. La progression est lock-free sans borne individuelle d’attente.
+## Transport between threads
 
-La paire possède une arène de 2C échantillons par colonne et 2K métadonnées, K = C/B. L’Arc des contrôles est distinct. Les compteurs utilisent des lignes alignées à 64 octets et avancent en lots par arithmétique modulaire. La file logique contient au plus K lots non lus, en plus de la concession détachée de K lots au plus. Les deux régions sont empruntées dans l’ordre FIFO. Le producteur ne retire que des préfixes et ne consomme aucun identifiant sur Full. Une région détachée possède donc des identifiants consécutifs.
+Double mapping requires virtual memory facilities that are restricted on iOS or absent on microcontrollers without an MMU. The design excludes `vm-ring`. Local and SPSC arenas represent a wrap with at most two slices regardless of page size. `BelowOsPageGranularity` and `VmMappingFailed` remain reserved for compatibility. A null arena allocation also returns `VmMappingFailed`.
 
-Le producteur publie après écriture de toutes les colonnes. Le consommateur publie la base physique épinglée et valide la tête avant de lire la fin publiée, puis détache la plage entière par CAS. Le protocole et ses ordres mémoire sont détaillés dans SECURITY.md. L’épinglage reste en place pendant les deux appels éventuels au sink. Une erreur abandonne le solde de cet instantané, sans affecter les admissions ultérieures. Le compteur skipped_batches ne comptabilise que les évictions du producteur.
+SPSC requires an allocator and `target_has_atomic = "ptr"`. Each endpoint has one owner and can move between threads when `T: Copy + Send`. The caller chooses the waiting policy. The producer never waits for the reader. A consumer racing an eviction may retry its claim. The protocol is lock-free, with no per-operation latency bound.
 
-Après destruction du producteur, le lecteur épuise les données publiées avant Disconnected. Un lecteur détruit ferme les admissions suivantes. Une écriture déjà engagée peut terminer. La longueur observée est indicative et exclut toute concession détachée. Utiliser les résultats de push et drain pour décider de la suite.
+For K = C/B, a pair owns 2C physical samples per column and 2K metadata records. The shared control block uses an `Arc`. Counters occupy separate 64-byte-aligned lines and advance in batches using modular arithmetic. At most K unread batches can coexist with a detached snapshot of at most K batches. Successful IDs in each region remain consecutive because eviction removes only a prefix and a refused push consumes no ID.
+
+The producer publishes after writing all columns. The reader pins the physical base, validates the head before sampling the tail, and claims the snapshot by CAS. A guard keeps both regions pinned through their callbacks. A sink error discards the rest of the snapshot while preserving subsequent admissions. `skipped_batches()` counts only producer evictions. See [the ordering invariants](../SECURITY.md#spsc-memory-ordering).
+
+After producer drop, the consumer drains all published data before receiving `Disconnected`. Reader drop closes future admissions. An in-flight write may finish. The observed length excludes detached data and is only an estimate. Use push and drain results to guide the consumer loop.

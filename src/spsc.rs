@@ -293,34 +293,34 @@ endpoint!(
     SpscProducer,
     Writer,
     consumer_alive,
-    "Unique scalar writer. Requires `spsc` and pointer CAS."
+    "Unique scalar writer. Requires pointer-width CAS. *Available on crate feature `spsc` only.*"
 );
 endpoint!(
     SpscConsumer,
     Reader,
     producer_alive,
-    "Unique scalar reader. Requires `spsc` and pointer CAS."
+    "Unique scalar reader. Requires pointer-width CAS. *Available on crate feature `spsc` only.*"
 );
 #[cfg(feature = "timeseries")]
 endpoint!(
     SpscSoaProducer,
     Writer,
     consumer_alive,
-    "Unique paired-column writer. Requires `spsc` and `timeseries`."
+    "Unique paired-column writer. *Available on crate features `spsc` and `timeseries` only.*"
 );
 #[cfg(feature = "timeseries")]
 endpoint!(
     SpscSoaConsumer,
     Reader,
     producer_alive,
-    "Unique paired-column reader. Requires `spsc` and `timeseries`."
+    "Unique paired-column reader. *Available on crate features `spsc` and `timeseries` only.*"
 );
 
-/// Creates a scalar FIFO with 2C physical samples. Requires `spsc` and pointer CAS.
+/// Creates a scalar FIFO with 2C physical samples. Requires pointer-width CAS. *Available on crate feature `spsc` only.*
 ///
 /// # Errors
-/// Returns a geometry error for invalid B or C, InvalidCapacity for zero-sized
-/// elements or layout overflow, or VmMappingFailed for a null arena allocation.
+/// Returns a geometry error for invalid B or C, `InvalidCapacity` for zero-sized
+/// elements or layout overflow, or `VmMappingFailed` for a null arena allocation.
 pub fn spsc_channel<T: Copy>(
     batch_size: usize,
     capacity: usize,
@@ -336,11 +336,11 @@ pub fn spsc_channel<T: Copy>(
     ))
 }
 
-/// Creates a paired FIFO with 2C samples per column. Requires `spsc` and `timeseries`.
+/// Creates a paired FIFO with 2C samples per column. *Available on crate features `spsc` and `timeseries` only.*
 ///
 /// # Errors
-/// Returns a geometry error for invalid B or C, InvalidCapacity for zero-sized
-/// elements or layout overflow, or VmMappingFailed for a null arena allocation.
+/// Returns a geometry error for invalid B or C, `InvalidCapacity` for zero-sized
+/// elements or layout overflow, or `VmMappingFailed` for a null arena allocation.
 #[cfg(feature = "timeseries")]
 pub fn spsc_soa_channel<T: Copy>(
     batch_size: usize,
@@ -361,8 +361,8 @@ impl<T: Copy> SpscProducer<T> {
     /// Copies one batch and publishes its inclusive time bounds.
     ///
     /// # Errors
-    /// Disconnected after reader drop, InvalidBatchLength unless exactly B,
-    /// Full on rejection, pinned collision or ID exhaustion.
+    /// `Disconnected` after reader drop, `InvalidBatchLength` unless exactly B,
+    /// `Full` on rejection, pinned collision or ID exhaustion.
     pub fn push_batch(
         &mut self,
         values: &[T],
@@ -377,8 +377,8 @@ impl<T: Copy> SpscSoaProducer<T> {
     /// Publishes both columns together after validating both lengths.
     ///
     /// # Errors
-    /// Disconnected after reader drop, InvalidBatchLength unless both lengths
-    /// equal B, Full on rejection, pinned collision or ID exhaustion.
+    /// `Disconnected` after reader drop, `InvalidBatchLength` unless both lengths
+    /// equal B, `Full` on rejection, pinned collision or ID exhaustion.
     pub fn push_soa_batch(
         &mut self,
         timestamps: &[u64],
@@ -400,7 +400,7 @@ impl<T: Copy> SpscConsumer<T> {
     /// Detaches one snapshot, lending at most two regions. Returns sample count.
     ///
     /// # Errors
-    /// Disconnected when closed and empty. A sink error discards the remaining snapshot.
+    /// `Disconnected` when closed and empty. A sink error discards the remaining snapshot.
     pub fn drain_into<Sk: Sink<SliceFamily<T>>>(
         &mut self,
         sink: &mut Sk,
@@ -413,7 +413,7 @@ impl<T: Copy> SpscConsumer<T> {
     /// Detaches one snapshot with exact region endpoints. Returns sample count.
     ///
     /// # Errors
-    /// Disconnected when closed and empty. A sink error discards the remaining snapshot.
+    /// `Disconnected` when closed and empty. A sink error discards the remaining snapshot.
     pub fn drain_tracked_into<Sk: Sink<TrackedSliceFamily<T>>>(
         &mut self,
         sink: &mut Sk,
@@ -438,7 +438,7 @@ impl<T: Copy> SpscSoaConsumer<T> {
     /// Detaches one snapshot, lending at most two paired regions. Returns sample count.
     ///
     /// # Errors
-    /// Disconnected when closed and empty. A sink error discards the remaining snapshot.
+    /// `Disconnected` when closed and empty. A sink error discards the remaining snapshot.
     pub fn drain_into<Sk: Sink<SoaFamily<T>>>(&mut self, sink: &mut Sk) -> Result<usize, PulseError>
     where
         T: 'static,

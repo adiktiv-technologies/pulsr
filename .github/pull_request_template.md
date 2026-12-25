@@ -1,9 +1,9 @@
-## Objectif et exigences concernées
+## Purpose and requirement IDs
 
-## Preuves et risques
+## Verification and risks
 
-- [ ] Tests de régression et `./scripts/check.sh` réussis
-- [ ] Compatibilité no_std, Rust 1.81 et 32 bits vérifiée
-- [ ] Allocations et invariants unsafe examinés
-- [ ] Paquet inspecté, documentation et Unreleased à jour
-- [ ] Impact SemVer et éventuelle migration décrits
+- [ ] Regression tests and `./scripts/check.sh` pass.
+- [ ] Checked `no_std`, Rust 1.81, and 32-bit compatibility.
+- [ ] Reviewed allocation behavior and unsafe invariants.
+- [ ] Inspected package contents and updated documentation and `[Unreleased]`.
+- [ ] Described the SemVer impact and any migration steps.

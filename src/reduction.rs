@@ -5,7 +5,7 @@ use crate::{
 use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// Band aggregation of unnormalized one-sided bins. Requires `fft`.
+/// Band aggregation of unnormalized one-sided bins. *Available on crate feature `fft` only.*
 pub enum ReductionMode {
     /// Sum of squared complex magnitudes.
     PowerSum,
@@ -22,7 +22,7 @@ struct Bands {
 }
 
 /// Proportional contiguous bands including DC and Nyquist.
-/// Requires `fft`. Output dimension need not be a power of two.
+/// *Available on crate feature `fft` only.* Output dimension need not be a power of two.
 pub struct SpectralReductionStage {
     size: usize,
     dim: usize,
@@ -64,7 +64,7 @@ impl SpectralReductionStage {
     /// Computes band offsets and reserves energy and output storage.
     ///
     /// # Errors
-    /// NotPowerOfTwo for invalid N, InvalidCapacity for N < 2, invalid D or unsupported layout, or an allocation error.
+    /// `NotPowerOfTwo` for invalid N, `InvalidCapacity` for N < 2, invalid D or unsupported layout, or an allocation error.
     pub fn allocate(&mut self, _batch_size: usize) -> Result<(), AllocError> {
         validate_size(self.size)?;
         let k = self.num_bins();

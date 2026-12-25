@@ -13,7 +13,7 @@ impl<T: Copy> LatestStateSink<T> {
     /// Reserves one aligned state of arbitrary positive dimension.
     ///
     /// # Errors
-    /// InvalidCapacity for zero dimension, zero-sized elements or layout overflow. VmMappingFailed on null allocation.
+    /// `InvalidCapacity` for zero dimension, zero-sized elements or layout overflow. `VmMappingFailed` on null allocation.
     pub fn allocate(dim: usize) -> Result<Self, AllocError> {
         Ok(Self {
             data: Aligned::new(dim)?,
