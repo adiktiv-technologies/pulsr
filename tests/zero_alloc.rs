@@ -171,3 +171,35 @@ fn spectral_hot_path() {
     assert_eq!(COUNT.replace(None), Some(0));
     assert_eq!(pipe.sink().updates(), 3072);
 }
+
+#[cfg(all(feature = "spsc", feature = "timeseries", feature = "fft"))]
+#[test]
+fn spsc_spectral_hot_path() {
+    use pulsr::{channel_soa, LatestStateSink, ReductionMode, WindowFn};
+    let mut pipe = channel_soa::<f32>(256, 1024)
+        .window(512, 256)
+        .fft_real(WindowFn::Hann)
+        .reduce_spectrum(97, ReductionMode::PowerMean)
+        .sink(LatestStateSink::allocate(97).unwrap())
+        .build()
+        .unwrap();
+    let (mut tx, mut rx) = pipe
+        .allocate_spsc_soa_channel(BackpressurePolicy::SkipOldest)
+        .unwrap();
+    COUNT.set(Some(0));
+    for round in 0..2048 {
+        for t in 0..5 {
+            tx.push_soa_batch(&[round * 5 + t; 256], &[t as f32; 256])
+                .unwrap();
+        }
+        assert_eq!(rx.drain_into(&mut pipe), Ok(1024));
+        let state = pipe.sink().latest().unwrap();
+        assert_eq!(state.values.len(), 97);
+        assert_eq!(state.meta.id_end, round * 5 + 4);
+        std::hint::black_box(state);
+    }
+    let allocations = COUNT.replace(None);
+    assert_eq!(allocations, Some(0));
+    assert_eq!(rx.skipped_batches(), 2048);
+    assert_eq!(pipe.sink().updates(), 8191);
+}

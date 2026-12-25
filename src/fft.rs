@@ -9,9 +9,13 @@ use realfft::{RealFftPlanner, RealToComplex};
 
 /// Periodic FFT windows evaluated at phase i/N.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Requires `fft`. Coefficients are computed once during allocation.
 pub enum WindowFn {
+    /// Unit gain at every sample.
     Rectangular,
+    /// Periodic Hann with coherent gain 0.5.
     Hann,
+    /// Periodic Hamming with coherent gain 0.54.
     Hamming,
 }
 impl WindowFn {
@@ -45,6 +49,7 @@ struct Plan {
 }
 
 /// Unnormalized real-to-complex transform. Bypass suppresses emission.
+/// Requires `fft`. Consumes exactly N real samples per active call.
 pub struct RealFftStage {
     size: usize,
     window: WindowFn,
@@ -52,6 +57,7 @@ pub struct RealFftStage {
     plan: Option<Plan>,
 }
 impl RealFftStage {
+    /// Configures a transform of N real samples. Allocate before use.
     pub fn new(fft_size: usize, window_fn: WindowFn) -> Self {
         Self {
             size: fft_size,
@@ -60,42 +66,55 @@ impl RealFftStage {
             plan: None,
         }
     }
+    /// Real input length N.
     pub const fn fft_size(&self) -> usize {
         self.size
     }
+    /// Number of complex bins including DC and Nyquist.
     pub const fn spectrum_len(&self) -> usize {
         self.size / 2 + 1
     }
+    /// Selected periodic weighting function.
     pub const fn window_fn(&self) -> WindowFn {
         self.window
     }
+    /// Mode sampled at the next window boundary.
     pub const fn mode(&self) -> StageMode {
         self.mode
     }
+    /// Selects active processing or silent bypass.
     pub fn set_mode(&mut self, mode: StageMode) {
         self.mode = mode
     }
+    /// Diagnostic coefficient address, null before allocation.
     pub fn weights_ptr(&self) -> *const f32 {
         self.plan
             .as_ref()
             .map_or(core::ptr::null(), |p| p.weights.as_ptr())
     }
+    /// Diagnostic destructive input address, null before allocation.
     pub fn work_ptr(&self) -> *const f32 {
         self.plan
             .as_ref()
             .map_or(core::ptr::null(), |p| p.work.as_ptr())
     }
+    /// Diagnostic plan scratch pointer. Scratch may be empty.
     pub fn scratch_ptr(&self) -> *const Complex<f32> {
         self.plan
             .as_ref()
             .map_or(core::ptr::null(), |p| p.scratch.as_ptr())
     }
+    /// Diagnostic spectrum address, null before allocation.
     pub fn spectrum_ptr(&self) -> *const Complex<f32> {
         self.plan
             .as_ref()
             .map_or(core::ptr::null(), |p| p.spectrum.as_ptr())
     }
 
+    /// Builds a plan and reserves all workspaces using the configured FFT size.
+    ///
+    /// # Errors
+    /// NotPowerOfTwo for invalid N, InvalidCapacity for N < 2 or layout overflow, VmMappingFailed on null aligned allocation.
     pub fn allocate(&mut self, _batch_size: usize) -> Result<(), AllocError> {
         validate_size(self.size)?;
         let weights = Aligned::from_fn(self.size, |i| self.window.weight(i, self.size))?;

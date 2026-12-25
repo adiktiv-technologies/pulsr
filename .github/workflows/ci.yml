@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [thumbv6m-none-eabi, riscv32imac-unknown-none-elf, armv7-unknown-linux-gnueabihf, aarch64-unknown-none, riscv64gc-unknown-none-elf]
+        target: [thumbv6m-none-eabi, riscv32imac-unknown-none-elf, armv7-unknown-linux-gnueabihf, aarch64-unknown-none, riscv64gc-unknown-none-elf, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -40,6 +40,14 @@ jobs:
       - run: cargo check --locked --lib --no-default-features --target ${{ matrix.target }}
       - run: cargo check --locked --lib --no-default-features --features simd --target ${{ matrix.target }}
       - run: cargo check --locked --lib --no-default-features --features "timeseries simd" --target ${{ matrix.target }}
+      - if: matrix.target != 'thumbv6m-none-eabi'
+        run: cargo check --locked --lib --no-default-features --features "spsc timeseries simd" --target ${{ matrix.target }}
+      - if: matrix.target == 'thumbv6m-none-eabi'
+        run: |
+          if cargo check --locked --lib --no-default-features --features spsc --target thumbv6m-none-eabi 2>diagnostic; then
+            exit 1
+          fi
+          grep -F 'spsc requires pointer-width atomic CAS' diagnostic
   msrv:
     runs-on: ubuntu-latest
     steps:
@@ -47,8 +55,11 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.81.0 --profile minimal --no-self-update
-      - run: cargo +1.81.0 check --locked --no-default-features --features "timeseries simd"
+      - run: cargo +1.81.0 check --locked --no-default-features --features "spsc timeseries simd"
       - run: cargo +1.81.0 test --locked --all-features
+      - run: cargo +1.81.0 doc --locked --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: "-D warnings"
   check-and-test:
     if: always()
     needs: [quality, portability-no-std, msrv]

@@ -10,6 +10,10 @@ pub struct LatestStateSink<T: Copy> {
     updates: u64,
 }
 impl<T: Copy> LatestStateSink<T> {
+    /// Reserves one aligned state of arbitrary positive dimension.
+    ///
+    /// # Errors
+    /// InvalidCapacity for zero dimension, zero-sized elements or layout overflow. VmMappingFailed on null allocation.
     pub fn allocate(dim: usize) -> Result<Self, AllocError> {
         Ok(Self {
             data: Aligned::new(dim)?,
@@ -27,6 +31,7 @@ impl<T: Copy> LatestStateSink<T> {
         Ok(())
     }
     #[inline(always)]
+    /// Borrows the most recent valid state in O(1), or None before publication or after clear.
     pub fn latest(&self) -> Option<TrackedSlice<'_, T>> {
         self.meta.map(|meta| TrackedSlice {
             meta,
@@ -34,15 +39,19 @@ impl<T: Copy> LatestStateSink<T> {
         })
     }
     #[inline(always)]
+    /// Borrows the latest values without consuming them.
     pub fn latest_values(&self) -> Option<&[T]> {
         self.latest().map(|x| x.values)
     }
+    /// Exact number of elements required on each send.
     pub const fn dim(&self) -> usize {
         self.data.len()
     }
+    /// Successful publications since creation, saturating at u64::MAX.
     pub const fn updates(&self) -> u64 {
         self.updates
     }
+    /// Whether a frame is currently available.
     pub const fn has_value(&self) -> bool {
         self.meta.is_some()
     }
@@ -50,6 +59,7 @@ impl<T: Copy> LatestStateSink<T> {
     pub fn clear(&mut self) {
         self.meta = None
     }
+    /// Diagnostic address of the storage. Read only through latest.
     pub fn as_ptr(&self) -> *const T {
         self.data.as_ptr()
     }

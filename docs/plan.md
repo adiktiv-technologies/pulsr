@@ -3,9 +3,9 @@
 1. Bootstrap et Canal 0, géométrie et prêt local.
 2. `WindowStage`, `SoaSlice`, `SoaFamily`, `channel_soa` et feature `timeseries`. Conserver l’état entre régions.
 3. `fft` et calculs `simd` avec référence scalaire. Dernier état local et réduction dimensionnelle dynamique.
-4. `spsc` et `vm-ring` avec contrôles de granularité OS.
+4. `spsc`, intégration dscr et qualification de la version 0.2.0.
 
-Les features futures seront déclarées à leur jalon. Les preuves du backlog sont des tests à écrire.
+La qualification porte sur les arènes bipartites portables. Le double mapping MMU a été écarté pour éviter une dépendance aux API de mémoire virtuelle indisponibles ou contraintes sur MCU et iOS.
 
 | ID | Jalon | Priorité | État | Critère observable | Preuve |
 |---|---|---|---|---|---|
@@ -25,7 +25,11 @@ Les features futures seront déclarées à leur jalon. Les preuves du backlog so
 | REQ-STATE-01 | 3 | P0 | Livré | Dernier état, lecture répétée, refus sans mutation | latest_sink::cadence, latest_sink::invalid_storage |
 | REQ-ALLOC-03 | 3 | P0 | Livré | Six adresses stables sur 10⁶ fenêtres et zéro allocation mesurée | fft::million_windows, zero_alloc::spectral_hot_path |
 | REQ-SIMD-01 | 3 | P1 | Livré | Parité scalaire dans la tolérance publiée | simd::scalar_parity, simd::aligned |
-| REQ-SPSC-01 | 4 | P0 | Backlog | Ordre FIFO et déconnexion entre threads | spsc::fifo_disconnect |
-| REQ-VM-01 | 4 | P1 | Backlog | Refus sous la taille de page et continuité au repli | vm_ring::page_wrap |
+| REQ-SPSC-01 | 4 | P0 | Livré | FIFO, déconnexion, pointeurs et débordement des curseurs | spsc::contracts, spsc::fifo_wrap, spsc::tests::counter_wrap |
+| REQ-SPSC-02 | 4 | P0 | Livré | Épinglage libéré sur erreur et panique, refus atomique | spsc::pinned_collision_error_and_unwind, spsc::soa_atomic |
+| REQ-SPSC-03 | 4 | P0 | Livré | 65 536 lots sans perte, 100 000 admissions avec évictions comptées | spsc::lossless, spsc::skip_stress |
+| REQ-ALLOC-04 | 4 | P0 | Livré | Aucun appel à l’allocateur du canal SPSC au dernier état | zero_alloc::spsc_spectral_hot_path |
+| REQ-DOC-01 | 4 | P0 | Livré | Contrats publics documentés et exemples compilés | deny(missing_docs), doctests, spsc_dscr_bridge |
+| REQ-VM-01 | 4 | — | Exclu / Hors périmètre v0.2 | Double mapping MMU non portable sur iOS et IoT | Décision dans docs/architecture.md |
 
 Dépôt déclaré [adiktiv-technologies/pulsr](https://github.com/adiktiv-technologies/pulsr). Adresse de contact, canal privé et destination éventuelle de registre privé en attente de décision de l’organisation. Aucune publication prévue par la CI.

@@ -14,6 +14,7 @@ check_tree() {
 }
 check_tree --no-default-features --edges normal
 check_tree --no-default-features --features "timeseries simd"
+check_tree --no-default-features --features "spsc timeseries simd"
 cargo check --locked --lib --no-default-features
 cargo check --locked --lib --no-default-features --features simd
 found=false
@@ -26,6 +27,15 @@ if command -v rustup >/dev/null; then
                 cargo check --locked --lib --no-default-features --target "$target"
                 cargo check --locked --lib --no-default-features --features simd --target "$target"
                 cargo check --locked --lib --no-default-features --features "timeseries simd" --target "$target"
+                if rustc --print cfg --target "$target" | grep -Fx 'target_has_atomic="ptr"' >/dev/null; then
+                    cargo check --locked --lib --no-default-features --features "spsc timeseries simd" --target "$target"
+                elif [[ "$target" == thumbv6m-none-eabi ]]; then
+                    if diagnostic=$(cargo check --locked --lib --no-default-features --features spsc --target "$target" 2>&1); then
+                        echo 'Unexpected SPSC support on thumbv6m' >&2
+                        exit 1
+                    fi
+                    grep -F 'spsc requires pointer-width atomic CAS' <<< "$diagnostic"
+                fi
                 ;;
         esac
     done <<< "$installed"
@@ -38,12 +48,15 @@ cargo test --locked --no-default-features
 cargo test --locked --features timeseries
 cargo test --locked --features simd
 cargo test --locked --features "timeseries simd"
+cargo test --locked --features spsc
+cargo test --locked --features "spsc timeseries simd"
 cargo test --locked --features fft
 cargo test --locked --all-features
-cargo test --locked --doc
+cargo test --locked --doc --all-features
 cargo run --locked --example dynamic_projection
 cargo run --locked --example soa_windowing --features timeseries
 cargo run --locked --example spectral_conditioning --features "timeseries fft"
+cargo run --locked --example spsc_dscr_bridge --features "spsc timeseries fft"
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
 cargo build --locked --release --no-default-features
 cargo build --locked --release --all-features

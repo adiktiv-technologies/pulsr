@@ -1,6 +1,6 @@
 [package]
 name = "pulsr"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.81"
 license = "Apache-2.0"
@@ -17,6 +17,7 @@ default = []
 std = []
 simd = []
 timeseries = []
+spsc = []
 fft = ["std", "dep:realfft", "dep:dasp_window"]
 
 [[example]]
@@ -36,3 +37,10 @@ opt-level = 2
 
 [profile.dev.package.realfft]
 opt-level = 2
+
+[[example]]
+name = "spsc_dscr_bridge"
+required-features = ["spsc", "timeseries", "fft"]
+
+[package.metadata.docs.rs]
+all-features = true

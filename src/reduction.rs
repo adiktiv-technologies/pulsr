@@ -5,6 +5,7 @@ use crate::{
 use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Band aggregation of unnormalized one-sided bins. Requires `fft`.
 pub enum ReductionMode {
     /// Sum of squared complex magnitudes.
     PowerSum,
@@ -21,6 +22,7 @@ struct Bands {
 }
 
 /// Proportional contiguous bands including DC and Nyquist.
+/// Requires `fft`. Output dimension need not be a power of two.
 pub struct SpectralReductionStage {
     size: usize,
     dim: usize,
@@ -28,6 +30,7 @@ pub struct SpectralReductionStage {
     bands: Option<Bands>,
 }
 impl SpectralReductionStage {
+    /// Configures D equal-proportion bands for an N-point real FFT.
     pub fn new(fft_size: usize, target_dim: usize, mode: ReductionMode) -> Self {
         Self {
             size: fft_size,
@@ -36,23 +39,32 @@ impl SpectralReductionStage {
             bands: None,
         }
     }
+    /// Transform size N.
     pub const fn fft_size(&self) -> usize {
         self.size
     }
+    /// Required input length N/2 + 1.
     pub const fn num_bins(&self) -> usize {
         self.size / 2 + 1
     }
+    /// Number of real output bands.
     pub const fn target_dim(&self) -> usize {
         self.dim
     }
+    /// Selected band aggregation.
     pub const fn mode(&self) -> ReductionMode {
         self.mode
     }
+    /// Diagnostic result address, null before allocation.
     pub fn output_ptr(&self) -> *const f32 {
         self.bands
             .as_ref()
             .map_or(core::ptr::null(), |b| b.output.as_ptr())
     }
+    /// Computes band offsets and reserves energy and output storage.
+    ///
+    /// # Errors
+    /// NotPowerOfTwo for invalid N, InvalidCapacity for N < 2, invalid D or unsupported layout, or an allocation error.
     pub fn allocate(&mut self, _batch_size: usize) -> Result<(), AllocError> {
         validate_size(self.size)?;
         let k = self.num_bins();

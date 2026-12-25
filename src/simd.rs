@@ -1,6 +1,7 @@
 //! Internal DSP kernels. Pairs are interleaved real/imaginary samples.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+/// Scalar window reference. All three lengths must match.
 pub fn window_scalar(input: &[f32], weights: &[f32], out: &mut [f32]) {
     assert_eq!(input.len(), out.len());
     assert_eq!(weights.len(), out.len());
@@ -8,6 +9,7 @@ pub fn window_scalar(input: &[f32], weights: &[f32], out: &mut [f32]) {
         *dst = x * w;
     }
 }
+/// Scalar squared magnitude reference. Lengths must match.
 pub fn power_scalar(bins: &[[f32; 2]], out: &mut [f32]) {
     assert_eq!(bins.len(), out.len());
     for (dst, [re, im]) in out.iter_mut().zip(bins) {
@@ -15,12 +17,14 @@ pub fn power_scalar(bins: &[[f32; 2]], out: &mut [f32]) {
     }
 }
 
+/// Multiplies equal-length slices, using vector operations where available.
 pub fn apply_window_f32(input: &[f32], weights: &[f32], out: &mut [f32]) {
     assert_eq!(input.len(), out.len());
     assert_eq!(weights.len(), out.len());
     let n = arch::window(input, weights, out);
     window_scalar(&input[n..], &weights[n..], &mut out[n..]);
 }
+/// Writes one squared magnitude per real/imaginary pair. Lengths must match.
 pub fn power_f32(bins: &[[f32; 2]], out: &mut [f32]) {
     assert_eq!(bins.len(), out.len());
     let n = arch::power(bins, out);

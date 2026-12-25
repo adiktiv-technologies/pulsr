@@ -7,6 +7,7 @@ use crate::{SoaFamily, SoaSlice};
 
 /// Sample type inferred by Builder::window from the preceding stage.
 pub trait WindowInput: FrameFamily {
+    /// Element type of the incoming values.
     type Sample: Copy + 'static;
 }
 impl<T: Copy + 'static> WindowInput for SliceFamily<T> {
@@ -28,6 +29,7 @@ pub struct WindowStage<T: Copy> {
     storage: Option<WindowStorage<T>>,
 }
 impl<T: Copy> WindowStage<T> {
+    /// Configures a window of size N and step H. Allocate before processing.
     pub fn new(size: usize, hop: usize) -> Self {
         Self {
             size,
@@ -36,23 +38,31 @@ impl<T: Copy> WindowStage<T> {
             storage: None,
         }
     }
+    /// Window length N in samples.
     pub const fn size(&self) -> usize {
         self.size
     }
+    /// Step H in samples.
     pub const fn hop(&self) -> usize {
         self.hop
     }
+    /// Number of initialized samples retained for the next window.
     pub const fn buffered(&self) -> usize {
         match &self.storage {
             Some(s) => s.len(),
             None => 0,
         }
     }
+    /// Discards the retained prefix without freeing storage.
     pub fn reset(&mut self) {
         if let Some(s) = &mut self.storage {
             s.reset()
         }
     }
+    /// Reserves N samples and N/min(B,H) metadata slots.
+    ///
+    /// # Errors
+    /// NotPowerOfTwo for invalid B, N or H, InvalidWindow for H > N, or a storage error for ZST, overflow or null allocation.
     pub fn allocate(&mut self, batch_size: usize) -> Result<(), AllocError> {
         power("batch_size", batch_size)?;
         power("window_size", self.size)?;
@@ -165,8 +175,11 @@ impl<T: Copy + 'static> Stage<SoaFamily<T>> for WindowStage<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Processing selection sampled once per input frame.
 pub enum StageMode {
+    /// Process normally.
     Active,
+    /// Skip processing. Bypassable forwards the frame while RealFftStage suppresses output.
     Bypass,
 }
 
@@ -176,21 +189,26 @@ pub struct Bypassable<S> {
     mode: StageMode,
 }
 impl<S> Bypassable<S> {
+    /// Wraps a shape-preserving stage in active mode.
     pub fn new(inner: S) -> Self {
         Self {
             inner,
             mode: StageMode::Active,
         }
     }
+    /// Mode used on the next call.
     pub const fn mode(&self) -> StageMode {
         self.mode
     }
+    /// Selects the next frame's mode without resetting retained state.
     pub fn set_mode(&mut self, mode: StageMode) {
         self.mode = mode
     }
+    /// Borrows the wrapped stage.
     pub fn inner(&self) -> &S {
         &self.inner
     }
+    /// Borrows the stage mutably for configuration or reset.
     pub fn inner_mut(&mut self) -> &mut S {
         &mut self.inner
     }

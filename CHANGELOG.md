@@ -2,7 +2,16 @@
 
 Les versions suivent SemVer.
 
-## Unreleased
+## [Unreleased]
+
+## [0.2.0] - 2026-12-25
+
+### Transport et intégration
+
+- Canaux SPSC scalaires, suivis et SoA sans dépendance externe sur cibles avec CAS de largeur pointeur.
+- Épinglage des lectures, évictions comptées, fermeture explicite et drainage final.
+- Documentation des contrats publics, exemple dscr à deux threads et qualification de portabilité.
+- Abandon du double mapping MMU. Les erreurs historiques de mapping restent réservées.
 
 ### Jalon 3
 

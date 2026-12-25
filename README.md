@@ -2,107 +2,152 @@
 
 ∿ Synchronous high-frequency time-series transport and zero-alloc spectral conditioning in no_std Rust (Desktop, Mobile, IoT).
 
-**Jalon 3 · Conditionnement spectral** — Du lot de mesures au dernier vecteur de bandes, pulsr chaîne acquisition, fenêtrage, FFT réelle et réduction synchrone. La bibliothèque ne fait aucune entrée-sortie.
+**Version 0.2.0 · Rust 2021 · Apache-2.0**
 
-## Intégration locale
-
-Rust ≥ 1.81 et un allocateur global fourni par l’application. Adapter le chemin au dossier contenant ce manifeste.
+Pour intégrer la copie locale avant publication, adapter le chemin dans le manifeste de dscr.
 
 ```toml
 [dependencies]
-pulsr = { path = "../pulsr", default-features = false }
+pulsr = { path = "../pulsr", default-features = false, features = ["spsc", "timeseries", "fft", "simd"] }
 ```
+
+Après publication, remplacer `path = "../pulsr"` par `version = "0.2.0"`. Pour le noyau seul, retirer la liste des features.
+
+## 1. Intégration de pulsr dans dscr
+
+Avec Rust 1.81 ou plus récent, fournir un allocateur global. Construire les traitements avec `channel`,
+`channel_tracked` ou `channel_soa` puis `build()`. Allouer séparément la file et le dernier état.
+La bibliothèque ne démarre aucun thread et ne réalise aucune entrée-sortie.
+
+Sur le chemin chaud, les opérations intégrées `push`, `process`, `drain_*`, `send` et `latest`
+n’allouent rien. Chaque admission copie un lot. Les consommateurs empruntent les régions sans copie.
+Les fenêtres, la FFT et le dernier état utilisent leurs propres espaces préalloués.
+Les étapes personnalisées doivent elles-mêmes respecter ce contrat.
+
+## 2. Dimensionnement
+
+| Paramètre | Règle |
+|---|---|
+| B, échantillons par lot | Puissance de deux positive. Une admission contient exactement B échantillons par colonne. |
+| C, capacité logique | Puissance de deux positive, C ≥ B et C ≥ N avec `.window`. |
+| N, taille de fenêtre | Puissance de deux positive, au minimum 2 pour la FFT réelle. |
+| H, pas | Puissance de deux positive, H ≤ N. Le recouvrement vaut N − H. |
+| D, bandes réelles | Entier de 1 à N/2 + 1 inclus, par exemple 97. Seul, `LatestStateSink` accepte tout D positif. |
+
+`push` accepte un multiple positif de B. Sans fenêtre, présenter exactement B valeurs à la FFT.
+Chaque région peut contenir plusieurs lots. Une file locale réserve C valeurs et C/B métadonnées.
+Une paire SPSC réserve 2C valeurs et 2C/B métadonnées, plus les compteurs partagés.
+SoA ajoute un u64 par valeur. Prévoir le remplissage d’alignement, N échantillons et
+N/min(B,H) métadonnées par fenêtre, puis les espaces de travail DSP. Les bases des colonnes
+sont alignées sur au moins 64 octets avec `simd`. Les sous-tranches le restent si la taille
+en octets du lot est un multiple de 64.
+
+## 3. Features et portabilité
+
+| Feature | Contrat |
+|---|---|
+| `default = []` | `no_std + alloc`, canaux bruts ou suivis, fenêtres et dernier état |
+| `timeseries` | Colonnes temps/valeurs synchronisées |
+| `spsc` | Producteur et consommateur uniques, CAS de largeur pointeur requis |
+| `simd` | Alignement renforcé, NEON ou SSE2/AVX2 si disponibles, sinon scalaire |
+| `std` | Bibliothèque standard et détection AVX2 sur x86_64 avec `simd` |
+| `fft` | Active `std`, `realfft` et `dasp_window`. Spectre non normalisé de DC à Nyquist |
+
+Le noyau, `timeseries`, `simd` et `spsc` ne tirent aucune dépendance externe.
+
+| Cible | Transport | FFT |
+|---|---|---|
+| Linux, macOS, Windows sur x86_64 ou ARM64 | Local et SPSC | Avec std |
+| iOS, Android avec CAS | Local et SPSC | Avec std |
+| Linux Edge ARMv7, ARM64 ou RISC-V avec CAS | Local et SPSC | Avec std |
+| Cortex-M4/M7, RISC-V32IMAC bare-metal | Local et SPSC avec allocateur | Non |
+| Cortex-M0, `thumbv6m-none-eabi` sans CAS | Local uniquement, désactiver `spsc` | Non |
+
+Ce tableau décrit les prérequis. La compilation croisée ne mesure pas les performances sur matériel.
+
+## 4. Saturation, erreurs et reprise
+
+- `RejectNewest` renvoie `Full` sans accepter le nouveau lot. `SkipOldest` évince un lot non lu
+  si nécessaire. Sur collision avec une lecture SPSC épinglée, les deux politiques renvoient
+  `Full`. Réessayer le même lot ou comptabiliser son abandon. `skipped_batches()` ne compte que les évictions.
+- Une file locale conserve la région refusée et la suite. Une file SPSC détache un instantané
+  de zéro à deux régions. En cas d’erreur du sink, la partie refusée et le reste de cet instantané
+  sont perdus. La garde libère l’épinglage au retour ou au déroulement de pile.
+- `drain_into` renvoie le nombre d’échantillons livrés, `Ok(0)` si la file ouverte est vide.
+  Après fermeture du producteur, vider la file jusqu’à `Disconnected`. Après fermeture du lecteur,
+  les nouvelles écritures renvoient `Disconnected`. Un sink peut aussi transmettre cette erreur.
+- `NotPowerOfTwo`, `InvalidWindow` et `InvalidCapacity` signalent une configuration invalide.
+  `InvalidBatchLength` refuse les longueurs incohérentes. `DspLengthMismatch` signale une forme
+  DSP incorrecte. Les effets aval antérieurs persistent. En cas de trou dans les identifiants,
+  réinitialiser le fenêtrage si aucune fenêtre ne doit franchir une perte.
+- `LatestStateSink` remplace le vecteur en O(D). `latest()` prête en O(1) sans consommer.
+  `updates()` est saturant et `clear()` conserve ce compteur. Garder cet état côté moteur.
+
+## 5. Exemple local sans feature
 
 ```rust
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use pulsr::{channel, BackpressurePolicy, FnSink};
+    use pulsr::{channel, BackpressurePolicy, LatestStateSink};
 
     let builder = channel::<f32>(4, 16);
-    let mut samples = builder.allocate_local_buffer(BackpressurePolicy::RejectNewest)?;
-    let mut pipeline = builder.sink(FnSink(|frame: &[f32]| {
-        assert_eq!(frame, &[0.0, 1.0, 0.0, -1.0]);
+    let mut queue = builder.allocate_local_buffer(BackpressurePolicy::RejectNewest)?;
+    let mut pipe = builder.window(4, 4).sink(LatestStateSink::allocate(4)?).build()?;
+    queue.push_batch(&[0., 1., 0., -1.], 10, 13)?;
+    assert_eq!(queue.drain_into(&mut pipe)?, 4);
+    assert_eq!(pipe.sink().latest_values().unwrap(), &[0., 1., 0., -1.]);
+    Ok(())
+}
+```
+
+## 6. Exemple acquisition et moteur sur deux threads
+
+Avec `spsc`, `timeseries` et `fft`, seul le producteur passe au thread d’acquisition.
+Le moteur draine les lots puis lit les 97 bandes indépendamment de la cadence d’arrivée.
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use pulsr::{channel_soa, BackpressurePolicy, LatestStateSink, PulseError, ReductionMode, WindowFn};
+    use std::thread;
+
+    let mut pipe = channel_soa::<f32>(256, 1024)
+        .window(512, 256)
+        .fft_real(WindowFn::Hann)
+        .reduce_spectrum(97, ReductionMode::PowerMean)
+        .sink(LatestStateSink::allocate(97)?)
+        .build()?;
+    let (mut tx, mut rx) = pipe.allocate_spsc_soa_channel(BackpressurePolicy::RejectNewest)?;
+    thread::scope(|scope| -> Result<(), PulseError> {
+        scope.spawn(move || {
+            for i in 0..4 {
+                let ts: [u64; 256] = core::array::from_fn(|j| i * 256 + j as u64);
+                tx.push_soa_batch(&ts, &[1.; 256]).unwrap();
+            }
+        });
+        loop {
+            match rx.drain_into(&mut pipe) {
+                Ok(0) => thread::yield_now(),
+                Ok(_) => {}
+                Err(PulseError::Disconnected) => break,
+                Err(e) => return Err(e),
+            }
+        }
         Ok(())
-    })).build()?;
-
-    samples.push_batch(&[0.0, 1.0, 0.0, -1.0], 10, 13)?;
-    assert_eq!(samples.drain_into(&mut pipeline)?, 4);
+    })?;
+    assert_eq!(pipe.sink().updates(), 3);
+    assert_eq!(pipe.sink().latest().unwrap().values.len(), 97);
     Ok(())
 }
 ```
 
-Le tampon copie un lot à l’entrée et prête ses régions au consommateur. Une entrée directe via `push` accepte tout multiple non nul du lot. Les étapes et consommateurs fournis par l’application doivent respecter eux-mêmes le contrat sans allocation. `channel_tracked` conserve les bornes temporelles et les identifiants.
-
-Le noyau, `timeseries` et `simd` fonctionnent avec `no_std + alloc` sans dépendance externe. `fft` active `std`, `realfft` et `dasp_window`. `simd` aligne les colonnes et les tampons de calcul de pulsr sur 64 octets, et active les noyaux vectorisés disponibles.
-
-## Fenêtres glissantes
-
-`.window(N, H)` est disponible sans feature. B, N, H et C sont des puissances de deux positives, H ≤ N et C ≥ max(B, N). Le canal simple prête des tranches. Le canal suivi et le canal SoA prêtent des `WindowedSlice` avec identifiants de lots.
-
-Activer `features = ["timeseries"]` pour ajouter une colonne d’horodatages par échantillon. Cet exemple produit trois fenêtres de quatre échantillons.
-
-```rust
-# #[cfg(feature = "timeseries")]
-# {
-use pulsr::{channel_soa, BackpressurePolicy, FnSink, WindowedSlice};
-
-let builder = channel_soa::<f32>(2, 8).window(4, 2);
-let mut data = builder.allocate_local_soa_buffer(BackpressurePolicy::RejectNewest).unwrap();
-let mut ends = Vec::with_capacity(3);
-let mut pipe = builder.sink(FnSink(|w: WindowedSlice<'_, f32>| {
-    ends.push(w.meta.t_end);
-    Ok(())
-})).build().unwrap();
-for t in [0, 2, 4, 6] {
-    data.push_soa_batch(&[t, t + 1], &[1., 2.]).unwrap();
-}
-assert_eq!(data.drain_into(&mut pipe), Ok(8));
-assert_eq!(ends, [3, 5, 7]);
-# }
-```
-
-Le prêt des régions est sans copie. Le fenêtrage copie les échantillons dans un espace contigu préalloué. Une erreur aval conserve la région dans la file, mais le traitement des fenêtres déjà présentées a avancé. Voir les règles de reprise dans `docs/architecture.md`.
-
-## Dernier état spectral
-
-Activer `features = ["timeseries", "fft", "simd"]` sur une cible avec std. Une fenêtre de 512 valeurs donne 257 bins, dont DC et Nyquist. La réduction les répartit en 97 bandes contiguës dans cet exemple.
-
-```rust
-# #[cfg(all(feature = "timeseries", feature = "fft"))]
-# {
-use pulsr::{channel_soa, BackpressurePolicy, LatestStateSink, ReductionMode, WindowFn};
-
-let dim = 97;
-let builder = channel_soa::<f32>(256, 1024)
-    .window(512, 256)
-    .fft_real(WindowFn::Hann)
-    .reduce_spectrum(dim, ReductionMode::PowerMean);
-let mut queue = builder.allocate_local_soa_buffer(BackpressurePolicy::RejectNewest).unwrap();
-let mut pipe = builder.sink(LatestStateSink::allocate(dim).unwrap()).build().unwrap();
-for batch in 0..3 {
-    let ts: [u64; 256] = core::array::from_fn(|i| batch * 256 + i as u64);
-    queue.push_soa_batch(&ts, &[1.; 256]).unwrap();
-}
-queue.drain_into(&mut pipe).unwrap();
-assert_eq!(pipe.sink().updates(), 2);
-let state = pipe.sink().latest().unwrap();
-assert_eq!(state.values.len(), dim);
-assert_eq!((state.meta.t_start, state.meta.t_end), (256, 767));
-# }
-```
-
-`LatestStateSink` fonctionne aussi seul dans le noyau. Chaque écriture remplace le dernier état. La lecture emprunte les valeurs en O(1) et ne consomme rien. `clear()` conserve le compteur et la mémoire. Ce mécanisme local ne synchronise pas plusieurs threads.
-
-## Vérification
+## Qualification
 
 ```sh
+cargo fetch --locked
 ./scripts/check.sh
-cargo tree --locked --no-default-features
-cargo run --locked --example dynamic_projection
-cargo run --locked --example soa_windowing --features timeseries
-cargo run --locked --example spectral_conditioning --features "timeseries fft"
-cargo tree --locked --features "timeseries simd"
-cargo tree --locked --all-features
-cargo package --locked --list --allow-dirty
+cargo +1.81.0 test --locked --all-features
+RUSTDOCFLAGS="-D warnings" cargo +1.81.0 doc --locked --no-deps --all-features
+cargo run --locked --example spsc_dscr_bridge --features "spsc timeseries fft"
+cargo package --locked --offline
 ```
 
-Voir `docs/architecture.md`, `docs/plan.md` et `SECURITY.md` dans le dépôt [pulsr](https://github.com/adiktiv-technologies/pulsr). Licence Apache-2.0.
+Voir [architecture](docs/architecture.md), [preuves](docs/plan.md) et [sécurité](SECURITY.md) dans le dépôt.

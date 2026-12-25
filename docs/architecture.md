@@ -45,3 +45,15 @@ Les bins DC et Nyquist participent à la réduction. La bande b couvre [⌊bK/D�
 Les entrées suivies conservent les mêmes métadonnées du spectre à la tranche réduite. Le canal brut fournit des tranches sans métadonnées. Dans ce cas, `LatestStateSink` utilise le nombre de publications précédentes comme identifiant. Les écritures coûtent O(D), la lecture O(1). Le compteur u64 sature et reste inchangé lors de `clear`. Aucun partage inter-thread.
 
 Avec `simd`, NEON traite quatre éléments sur AArch64 compatible. Sur x86_64, SSE2 traite quatre éléments et AVX2 huit si activé à la compilation ou détecté avec std. La fin des tranches et les autres cibles utilisent les boucles scalaires. La tolérance absolue de parité testée est 1e-5 sur les jeux de données de `tests/simd.rs`. Le moteur rustfft choisit indépendamment ses propres optimisations.
+
+## Transport entre acquisition et moteur
+
+La version 0.2.0 écarte définitivement `vm-ring`. Le double mapping suppose des primitives de mémoire virtuelle qui ne sont pas portables sur iOS et les microcontrôleurs sans MMU. Les arènes bipartites `Local*` et `Spsc*` représentent un repli avec deux tranches au plus, indépendamment de la taille de page. Les variantes historiques BelowOsPageGranularity et VmMappingFailed restent réservées pour compatibilité. La seconde sert aussi à signaler un retour nul de l’allocateur.
+
+Le transport SPSC requiert `target_has_atomic = "ptr"` et un allocateur. Les extrémités sont uniques, transférables entre threads pour T Copy + Send. Le code appelant choisit les threads et sa stratégie d’attente. Aucune boucle de blocage côté producteur. Un consommateur en concurrence avec des évictions peut recommencer sa prise. La progression est lock-free sans borne individuelle d’attente.
+
+La paire possède une arène de 2C échantillons par colonne et 2K métadonnées, K = C/B. L’Arc des contrôles est distinct. Les compteurs utilisent des lignes alignées à 64 octets et avancent en lots par arithmétique modulaire. La file logique contient au plus K lots non lus, en plus de la concession détachée de K lots au plus. Les deux régions sont empruntées dans l’ordre FIFO. Le producteur ne retire que des préfixes et ne consomme aucun identifiant sur Full. Une région détachée possède donc des identifiants consécutifs.
+
+Le producteur publie après écriture de toutes les colonnes. Le consommateur publie la base physique épinglée et valide la tête avant de lire la fin publiée, puis détache la plage entière par CAS. Le protocole et ses ordres mémoire sont détaillés dans SECURITY.md. L’épinglage reste en place pendant les deux appels éventuels au sink. Une erreur abandonne le solde de cet instantané, sans affecter les admissions ultérieures. Le compteur skipped_batches ne comptabilise que les évictions du producteur.
+
+Après destruction du producteur, le lecteur épuise les données publiées avant Disconnected. Un lecteur détruit ferme les admissions suivantes. Une écriture déjà engagée peut terminer. La longueur observée est indicative et exclut toute concession détachée. Utiliser les résultats de push et drain pour décider de la suite.
