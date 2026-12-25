@@ -1,0 +1,19 @@
+# Sécurité de pulsr
+
+## Signalement
+
+Le canal privé et l’adresse de contact attendent la configuration de l’organisation. Ne pas publier de détail exploitable, secret ou donnée d’acquisition dans une issue ou une PR publique.
+
+## Frontières de confiance
+
+- Les dimensions et longueurs viennent de l’application. `geometry` refuse zéro, les puissances invalides et C < B avant toute allocation. `Validate` rejette les trames vides ou partielles. Voir `tests/core.rs`, tests `geometry` et `refusals`.
+- Les étapes tierces s’exécutent dans le processus appelant. Borner les dimensions selon le budget disponible avant réservation. La projection utilise `try_reserve_exact` (test `projection_limits`). Les horodatages sont opaques et ne prouvent aucune origine.
+- `Layout::array`, `align_to` et `extend` vérifient tailles et alignements. ZST et débordements donnent `InvalidCapacity` (`refusals`). Un pointeur nul donne `VmMappingFailed`. Un allocateur configuré pour interrompre le processus ou une saturation du système peuvent empêcher tout retour d’erreur.
+- Le code `unsafe` de la bibliothèque est confiné à `src/buffer.rs`. L’allocation est unique, libérée avec le même layout. Un lot tient dans un emplacement entier. Les valeurs et métadonnées sont initialisées avant publication de la longueur. Les prêts empêchent l’écriture concurrente. Ne jamais déréférencer le pointeur de base hors des régions initialisées ou après libération.
+- `RejectNewest` refuse sans mutation. `SkipOldest` rend les pertes observables. `wrap_and_retry` vérifie l’alignement, les limites des tranches et la reprise après déconnexion. `zero_alloc::hot_path` couvre le chemin chaud du thread synchrone.
+
+## Contrôles
+
+Hors ligne avec outils et cibles installés, exécuter `CARGO_NET_OFFLINE=true ./scripts/check.sh`. Avec Gitleaks installé, `gitleaks dir .` inspecte le dossier local et `gitleaks git .` l’historique existant sans réseau.
+
+Avec accès réseau et outils installés, exécuter `cargo audit` et `cargo deny check advisories licenses sources` pour actualiser les bases et contrôler le graphe verrouillé. Un cache hors ligne ne garantit pas la fraîcheur des avis. Ces commandes complémentaires ne font pas partie du script. La CI distante nécessite GitHub et rustup. Les jobs ont un accès en lecture seule. Le SHA de checkout provient de la [référence officielle v4.2.2](https://api.github.com/repos/actions/checkout/git/ref/tags/v4.2.2). Vérifier de nouveau le commit source à chaque mise à jour.

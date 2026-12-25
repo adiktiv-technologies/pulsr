@@ -1,0 +1,18 @@
+[package]
+name = "pulsr"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.81"
+license = "Apache-2.0"
+description = "∿ Synchronous high-frequency time-series transport and zero-alloc spectral conditioning in no_std Rust (Desktop, Mobile, IoT)."
+repository = "https://github.com/adiktiv-technologies/pulsr"
+autobins = false
+include = ["src/**", "examples/**", "tests/**", "README.md", "LICENSE", "CHANGELOG.md", "Cargo.lock"]
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+std = []
+simd = []

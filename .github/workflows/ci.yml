@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt clippy
+      - run: ./scripts/check.sh
+  portability-no-std:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [thumbv6m-none-eabi, aarch64-unknown-none]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo check --locked --lib --no-default-features --target ${{ matrix.target }}
+      - run: cargo check --locked --lib --no-default-features --features simd --target ${{ matrix.target }}
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.81.0 --profile minimal --no-self-update
+      - run: cargo +1.81.0 test --locked --all-features
+  check-and-test:
+    if: always()
+    needs: [quality, portability-no-std, msrv]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          test "${{ needs.quality.result }}" = success
+          test "${{ needs.portability-no-std.result }}" = success
+          test "${{ needs.msrv.result }}" = success

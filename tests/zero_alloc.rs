@@ -1,0 +1,68 @@
+#![deny(unsafe_op_in_unsafe_fn)]
+#[path = "../examples/common/mod.rs"]
+mod common;
+use common::DynamicBandStage;
+use pulsr::{channel, BackpressurePolicy, FnSink, PassThrough, PulseError};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
+thread_local! {
+    static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+struct Counter;
+// SAFETY: system allocation contracts are forwarded unchanged. The
+// constant TLS cell has no destructor and counts only the synchronous caller.
+unsafe impl GlobalAlloc for Counter {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        COUNT.with(|n| n.set(n.get().map(|i| i + 1)));
+        // SAFETY: caller supplied a valid nonzero layout.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: same system allocator, pointer and original layout.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+#[global_allocator]
+static ALLOC: Counter = Counter;
+#[test]
+fn hot_path() {
+    let builder = channel::<f32>(256, 1024);
+    let mut b = builder
+        .allocate_local_buffer(BackpressurePolicy::SkipOldest)
+        .unwrap();
+    let mut calls = 0;
+    let mut p = builder
+        .stage(DynamicBandStage::new(128))
+        .stage(PassThrough)
+        .sink(FnSink(|out: &[f32]| {
+            calls += 1;
+            assert_eq!(out.len(), 128);
+            std::hint::black_box(out);
+            if calls % 3 == 2 {
+                Err(PulseError::Disconnected)
+            } else {
+                Ok(())
+            }
+        }))
+        .build()
+        .unwrap();
+    COUNT.set(Some(0));
+    for _ in 0..2048 {
+        for i in 0..5 {
+            b.push_batch(&[1.; 256], i, i).unwrap();
+        }
+        assert_eq!(b.regions().1.len(), 256);
+        assert_eq!(b.drain_into(&mut p), Err(PulseError::Disconnected));
+        assert_eq!(b.drain_into(&mut p), Ok(256));
+        // Move the empty cursor back to zero.
+        for i in 0..3 {
+            b.push_batch(&[1.; 256], i, i).unwrap();
+        }
+        b.consume(768).unwrap();
+    }
+    let allocations = COUNT.replace(None);
+    assert_eq!(allocations, Some(0));
+    assert_eq!(calls, 6144);
+}

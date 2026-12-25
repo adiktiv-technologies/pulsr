@@ -1,0 +1,26 @@
+# Feuille de route de pulsr
+
+1. Bootstrap et Canal 0, géométrie et prêt local.
+2. `WindowStage`, `SoaSlice`, `SoaFamily`, `channel_soa` et feature `timeseries`. Conserver l’état entre régions.
+3. `fft` et calculs `simd` avec référence scalaire. Seul l’alignement existe aujourd’hui.
+4. `spsc` et `vm-ring` avec contrôles de granularité OS.
+
+Les features futures seront déclarées à leur jalon. Les preuves du backlog sont des tests à écrire.
+
+| ID | Jalon | Priorité | État | Critère observable | Preuve |
+|---|---|---|---|---|---|
+| REQ-CORE-01 | 1 | P0 | Livré | Arbre normal réduit à pulsr, no_std 32/64 | scripts/check.sh, portability-no-std |
+| REQ-CORE-02 | 1 | P0 | Livré | Refus de 0, 300, 500 et C < B, accesseurs exacts | core::geometry |
+| REQ-CORE-03 | 1 | P0 | Livré | Deux projections emprunteuses, dimensions 64/128/256/97 | core::dynamic_chain |
+| REQ-META-01 | 1 | P0 | Livré | Bornes conservées après fusion et écrasement | frame::tests::endpoints, core::wrap_and_retry |
+| REQ-BUF-01 | 1 | P0 | Livré | Pointeurs dans l’arène, repli, alignement et reprise | core::wrap_and_retry |
+| REQ-BUF-02 | 1 | P0 | Livré | Refus ZST, overflow, saturation et longueurs invalides | core::refusals, core::fifo_model, core::projection_limits |
+| REQ-ALLOC-01 | 1 | P0 | Livré | Zéro allocation après construction | zero_alloc::hot_path |
+| REQ-WIN-01 | 2 | P0 | Backlog | Fenêtres identiques avec ou sans repli, hop invalide rejeté | window::split_and_hop |
+| REQ-TS-01 | 2 | P0 | Backlog | Colonnes SoA de même longueur et lignage commun | timeseries::soa_lengths |
+| REQ-FFT-01 | 3 | P0 | Backlog | Impulsion donnant un spectre plat sans allocation | fft::impulse |
+| REQ-SIMD-01 | 3 | P1 | Backlog | Parité scalaire dans la tolérance publiée | simd::scalar_parity |
+| REQ-SPSC-01 | 4 | P0 | Backlog | Ordre FIFO et déconnexion entre threads | spsc::fifo_disconnect |
+| REQ-VM-01 | 4 | P1 | Backlog | Refus sous la taille de page et continuité au repli | vm_ring::page_wrap |
+
+Dépôt déclaré [adiktiv-technologies/pulsr](https://github.com/adiktiv-technologies/pulsr). Adresse de contact, canal privé et destination éventuelle de registre privé en attente de décision de l’organisation. Aucune publication prévue par la CI.
